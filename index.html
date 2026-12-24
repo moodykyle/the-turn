@@ -2155,6 +2155,7 @@ body.force-light .lp-view,body.force-light .lp-you{color:#13795B;}body.force-lig
       <div id="loginForm">
         <div class="login-title">Sign In</div>
         <div class="login-sub">Enter your email and we'll send you a sign-in code. No password needed.</div>
+        <div id="loginNote" role="status" style="display:none;font-size:13px;color:#1D9E75;text-align:center;margin-bottom:12px">Your account is deleted.</div>
         <div id="loginError" class="login-error" style="display:none"></div>
         <input id="loginEmail" class="login-input" type="email" placeholder="your@email.com" autocomplete="email" autocapitalize="none"/>
         <button id="loginBtn" class="login-btn" onclick="window.sbSendMagicLink()">Send Code</button>
@@ -2219,8 +2220,8 @@ body.force-light .lp-view,body.force-light .lp-you{color:#13795B;}body.force-lig
           <button class="login-btn" style="flex:1;background:transparent;color:var(--color-text-secondary);border:0.5px solid var(--color-border-secondary);" onclick="window.sbCloseEditProfile()">Cancel</button>
           <button id="editProfBtn" class="login-btn" style="flex:1;" onclick="window.sbSaveEditProfile()">Save Changes</button>
         </div>
-        <button class="hm-sheet-btn danger" style="margin-top:18px" onclick="window.sbClearProfile()">Clear profile details</button>
-        <div class="hm-ccpa-hint">Clears the name, nickname, phone, handicap and GHIN number on your account, and signs you out. Your email stays, and so does what your groups and trips already show.</div>
+        <button class="hm-sheet-btn danger" style="margin-top:18px" id="delAcctBtn" onclick="window.sbDeleteAccount()">Delete account</button>
+        <div class="hm-ccpa-hint">Deletes your sign-in, email and profile for good. You'll see exactly what goes before anything happens.</div>
       </div>
     </div>
   </div>
@@ -2752,7 +2753,7 @@ function _s2CanSelfHeal(r){if(!_pencilActive())return true;var rr=r!=null?r:STAT
 function _amGroupAdmin(g){if(_simMember)return false;return !!(g&&g.role==='admin');}
 function canEditTrip(){if(!WK)return true;if(_simMember)return false;if(_simRunner)return true;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;if(_uid&&WK._tripAdmins&&WK._tripAdmins.indexOf(_uid)>=0)return true;if(!WK._groupId)return true;return false;}
 function canManageRunners(){if(_simMember||_simRunner)return false;if(!WK)return false;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;return false;}
-const APP_VERSION='v125.60';
+const APP_VERSION='v125.61';
 // Every fetch that populates _groupCache[gid]._members names THIS. Two column sets
 // feeding one cache meant the cached row shape depended on which fetch fired last;
 // one field was absent on the ordinary home-screen path and the member sheet blanked it.
@@ -3134,6 +3135,10 @@ const LS_ACTIVE_TRIP='tt_active_trip_v1';
 // local junk) on EVERY device while preserving the login session. Bump RESET_TOKEN to
 // trigger a fresh clear for all users (e.g. after a server-side data wipe).
 (function(){try{var RESET_TOKEN='2026-06-wipe';if(localStorage.getItem('theturn_reset')!==RESET_TOKEN){var _s=localStorage.getItem('sb_session');localStorage.clear();if(_s)localStorage.setItem('sb_session',_s);localStorage.setItem('theturn_reset',RESET_TOKEN);}}catch(e){}})();
+// v125.61: everything this phone keeps, except the theme. Runs when an account is deleted and again on the reload after it,
+// because the page saves unsent work as it closes.
+function _acctWipe(){try{var _t=localStorage.getItem('theturn_theme'),_r=localStorage.getItem('theturn_reset');localStorage.clear();if(_t)localStorage.setItem('theturn_theme',_t);if(_r)localStorage.setItem('theturn_reset',_r);}catch(e){}}
+try{if(sessionStorage.getItem('tt_acct_deleted'))_acctWipe();}catch(e){}
 const ECATS=[{id:'lodging',e:'🏠',l:'Lodging'},{id:'food',e:'🍔',l:'Food'},{id:'drinks',e:'🍺',l:'Drinks'},{id:'golf',e:'⛳',l:'Golf & Side Bets'},{id:'misc',e:'📦',l:'Misc'}];
 
 // ===== STEP 2: PARALLEL SCHEMA LAYER =====
@@ -4372,6 +4377,8 @@ function sbShowLogin(){
   ['meScreen','groupsScreen','roundsScreen'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display='none';});
   if(typeof homeNavHide==='function')homeNavHide();
   sbShowLoginForm();
+  // v125.61: once, after Delete account.
+  try{var _dn=sessionStorage.getItem('tt_acct_deleted');document.getElementById('loginNote').style.display=_dn?'block':'none';sessionStorage.removeItem('tt_acct_deleted');}catch(e){}
 }
 
 function sbHideLogin(){
@@ -6298,22 +6305,80 @@ window.startGroupQuickRound = function(gid){
   startQuickRound();
 };
 
-// ── Clear profile details (account-level) ───────────────────────────────────
-// v125.59: was "Remove and Anonymize", which promised more than this does. It empties the account's own details; the names,
-// handicaps already copied into groups and trips stay. Deleting an account needs server work (App Store).
-window.sbClearProfile = async function(){
-  const user=sbCurrentUser();
-  if(!user)return;
-  // v123.69: the app's red sheet (was confirm()).
-  _confirmSheet({icon:'ti-user-x',danger:true,title:'Clear your profile details?',
-    body:'This clears the name, nickname, phone, handicap and GHIN number on your account and signs you out. Your email stays, and so does what your groups and trips already show.',
-    okLabel:'Clear',onOk:async function(){
-      try{
-        await sbUpdateUser({full_name:'',nickname:'',phone:'',hcp:null,ghin:''});
-        await sbSignOut();
-      }catch(e){showMsg('Could not clear your profile. Please try again.');}
-    }});
+// ── Delete account (v125.61) ────────────────────────────────────────────────
+async function _acctRpc(fn,body){
+  const r=await sbApiFetch(SB_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:{'apikey':SB_KEY,'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body||{})});
+  if(!r.ok)throw new Error(fn+' '+r.status);
+  return await r.json();
+}
+function _acctGone(){
+  try{sessionStorage.setItem('tt_acct_deleted','1');}catch(e){}
+  _acctWipe();
+  _acctReload();
+}
+function _acctReload(){location.replace(location.pathname);}
+function _acctN(n,w){return n+' '+w+(n===1?'':'s');}
+window.sbDeleteAccount=async function(note){
+  if(!sbCurrentUser())return;
+  if(!navigator.onLine){showMsg('You need to be online to delete your account.');return;}
+  const btn=document.getElementById('delAcctBtn');
+  if(btn){if(btn.disabled)return;btn.disabled=true;}
+  let p=null;
+  try{p=await _acctRpc('delete_account_preview');}catch(e){}
+  if(btn)btn.disabled=false;
+  if(p&&p.code==='gone'){_acctGone();return;}
+  if(!p||p.ok!==true||!Array.isArray(p.groups)){showMsg('Could not reach the server. Nothing was deleted.');return;}
+  _acctSheet(p,note);
 };
+// p: {initials, solo, groups:[{group_id,name,action:'leave'|'handover'|'delete',heir,trips,rounds}]}
+function _acctSheet(p,note){
+  const B=t=>'<strong style="color:var(--color-text-primary);font-weight:600">'+_gtEsc(t)+'</strong>';
+  const li=t=>'<div style="display:flex;gap:9px;margin-top:9px"><span style="width:4px;height:4px;border-radius:50%;background:var(--color-text-tertiary);flex-shrink:0;margin-top:8px"></span><span style="min-width:0;overflow-wrap:anywhere">'+t+'</span></div>';
+  const doom=p.groups.filter(g=>g.action==='delete'),stay=p.groups.filter(g=>g.action!=='delete');
+  let h=note?'<div class="ts-danger" style="text-align:center;font-size:13px;font-weight:600">'+_gtEsc(note)+'</div>':'';
+  h+=li('Your sign-in, email and profile are deleted.');
+  h+=li('Shared trips keep your scores under your initials, '+B(p.initials)+'.');
+  stay.forEach(g=>{h+=li('You leave '+B(g.name)+'.'+(g.action==='handover'&&g.heir?' '+B(g.heir)+' becomes its admin.':''));});
+  if(p.solo>0)h+=li('Your '+(p.solo===1?'round':_acctN(p.solo,'round'))+' outside a group '+(p.solo===1?'is':'are')+' deleted.');
+  if(Object.keys(_pendAll()).length)h+=li('Scores on this phone that have not been sent yet are lost.');
+  doom.forEach(g=>{
+    const w=[];if(g.trips)w.push(_acctN(g.trips,'trip'));if(g.rounds)w.push(_acctN(g.rounds,'round'));
+    h+='<label style="display:flex;gap:11px;align-items:flex-start;margin-top:14px;padding:12px;border-radius:10px;border:1px solid #C9372C;background:rgba(201,55,44,.13);color:var(--color-text-primary)">'
+      +'<input type="checkbox" class="_daTick" data-g="'+_gtEsc(g.group_id)+'" style="width:20px;height:20px;margin:1px 0 0;flex-shrink:0;accent-color:#C9372C"/>'
+      +'<span style="min-width:0;overflow-wrap:anywhere"><strong style="font-weight:600">Also delete '+_gtEsc(g.name)+(w.length?' and its '+w.join(' and '):'')+'</strong><br>'
+      +'<span style="font-size:13px;color:var(--color-text-secondary)">Nobody else in it has an account, so nobody could open it.'+(w.length?' Scores and money go too.':'')+'</span></span></label>';
+  });
+  const body='<div style="text-align:left;font-size:14px;line-height:1.45"><div style="max-height:44vh;overflow-y:auto;-webkit-overflow-scrolling:touch">'+h+'</div>'
+    +'<label for="_daWord" style="display:block;margin:16px 0 6px;font-size:13px">Type '+B('DELETE')+" to confirm. This can't be undone.</label>"
+    +'<input id="_daWord" class="prof-input" style="margin-bottom:0" type="text" placeholder="DELETE" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"/>'
+    +'<div id="_daErr" class="ts-danger" role="alert" style="display:none;font-size:13px;margin-top:8px"></div></div>';
+  _confirmSheet({title:'Delete your account?',body:body,okLabel:'Delete account',danger:true,hold:true,onOk:_acctGo});
+  const ov=document.getElementById('confirmSheet'),word=document.getElementById('_daWord');
+  word.addEventListener('input',_acctReady);
+  ov.querySelectorAll('._daTick').forEach(c=>c.addEventListener('change',_acctReady));
+  _acctReady();
+}
+function _acctReady(){
+  const ov=document.getElementById('confirmSheet'),ok=document.getElementById('_csOk'),w=document.getElementById('_daWord');
+  if(!ov||!ok||!w)return false;
+  const go=!ov._busy&&w.value.trim().toUpperCase()==='DELETE'&&[].every.call(ov.querySelectorAll('._daTick'),c=>c.checked);
+  ok.disabled=!go;ok.style.opacity=go?'':'.4';
+  return go;
+}
+async function _acctGo(close){
+  if(!_acctReady())return;
+  const ov=document.getElementById('confirmSheet'),ok=document.getElementById('_csOk'),err=document.getElementById('_daErr');
+  const say=m=>{ov._busy=false;ok.textContent='Delete account';_acctReady();err.textContent=m;err.style.display='block';};
+  if(!navigator.onLine){say('You need to be online to delete your account.');return;}
+  const ids=[].map.call(ov.querySelectorAll('._daTick'),c=>c.dataset.g);
+  ov._busy=true;ok.disabled=true;ok.style.opacity='.4';ok.textContent='Deleting...';err.style.display='none';
+  let r=null;
+  try{r=await _acctRpc('delete_my_account',{p_confirm:'DELETE',p_groups:ids});}
+  catch(e){say(/ \d+$/.test(e&&e.message||'')?'That did not work. Nothing was deleted. Please try again.':'Could not confirm that. Check your connection and try again.');return;}
+  if(r&&(r.ok===true||r.code==='gone')){_acctGone();return;}
+  if(r&&r.code==='changed'){close();window.sbDeleteAccount('Your groups just changed. Check the list again.');return;}
+  say('That did not work. Nothing was deleted. Please try again.');
+}
 
 // Close user menu on outside tap
 document.addEventListener('click', function(e){
@@ -9659,7 +9724,7 @@ function renderBanner(){document.getElementById('banner').innerHTML='';}
 function helpAccordionHtml(){
   const sections=[
     {id:'htp-about',title:'About The Turn',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">The Turn is a golf scoring app I built for my own buddies trip, the Shaker Cup, which has run every year since 2009. It started on pencil and paper, moved to Google Sheets, and eventually outgrew what a spreadsheet could handle once the games got complicated. This app is where it landed.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">It handles handicap-adjusted scoring, a stack of betting games, expense tracking, and full money settlement, and it runs from a single web address that works on any phone. The sections below cover how the pieces fit together.</p>`},
-    {id:'htp-account',title:'Accounts & Profile',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Everyone plays under their own account. Your profile holds two things that matter: your <strong>display name</strong> (how you appear everywhere) and your <strong>handicap index</strong> (used to calculate strokes). Edit either one anytime from your profile.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Your handicap index here is your baseline. When you are added to a trip, that trip takes its own snapshot of it and uses that value for the whole trip, so updating your index later never rewrites a trip you have already played. More on that under Handicaps.</p>`},
+    {id:'htp-account',title:'Accounts & Profile',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Everyone plays under their own account. Your profile holds two things that matter: your <strong>display name</strong> (how you appear everywhere) and your <strong>handicap index</strong> (used to calculate strokes). Edit either one anytime from your profile.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Your handicap index here is your baseline. When you are added to a trip, that trip takes its own snapshot of it and uses that value for the whole trip, so updating your index later never rewrites a trip you have already played. More on that under Handicaps.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-top:8px">To leave for good, use <strong>Delete account</strong> at the bottom of Edit Profile. Your sign-in, email and profile go, and shared trips keep your scores under your initials.</p>`},
     {id:'htp-groups',title:'Groups',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A group is your circle of players: your regular foursome, your trip crew, your league. Trips and history live inside a group.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Create a group</strong> and you become its admin. The app gives you a join code to share.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Join a group</strong> by entering someone's code. That code is the only thing between an outsider and your group, so share it only with people you want in.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">You can belong to as many groups as you like. They are listed on your home screen.</p>`},
     {id:'htp-members',title:'Members, Roles & Claiming',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Members.</strong> A group has two kinds of players. <strong>Full members</strong> have their own account and manage their own profile. <strong>Managed players</strong> are added by an admin with Add Guest, who fills in their name and handicap so they can be scored like anyone else even before they sign up. A managed player shows a dashed avatar until they claim their spot.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Roles.</strong> The group admin controls setup: courses, games, dollar amounts, and who is in. Everyone else can enter scores but cannot change a trip's setup. An admin can also name a <strong>trip admin</strong>, granting edit rights for one specific trip without making that person a group admin.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>Claiming your spot.</strong> If an admin added you as a managed player before you had your own account, you can claim that record when you sign up. Join with the group code and the app asks "is one of these you?", listing the unclaimed players. Pick yourself and your new login links to that record, so every past score, game, and dollar comes with you and no duplicate player appears. If none of them is you, choose "None of these, I'm new" to join fresh. Only one person can ever claim a given player, and the group code gates the whole thing.</p>`},
     {id:'htp-handicaps',title:'Handicaps',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Strokes come from a <strong>Course Handicap</strong>, worked out per course with the standard WHS formula: Index x (Slope / 113) + (Course Rating - Par). When you import a course from the database its slope and rating come in automatically; for a custom course you enter them from the scorecard for the tee box you are playing. The tee box matters, since the wrong rating produces the wrong strokes.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>The snapshot.</strong> When a player is added to a trip, that trip takes a copy of their handicap index from the group at that moment and uses its own copy from then on. Updating a group or profile handicap later never reaches back into a trip already under way. Two players in the same trip can therefore be playing off numbers copied weeks apart, which is what a snapshot means.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Two modes, set per trip.</strong> Settings &gt; Trip Setup &gt; Handicap &gt; Index Freeze is a Trip | Round choice (under Round Setup on a one-off round) that decides how a trip treats those numbers over several rounds.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Trip index</strong> is the default. One index per player for the whole trip. You can edit it in Settings &gt; Players at any time, and changing it re-scores <em>every</em> round, including rounds that are already played out. That is deliberate: it is the mode for fixing a number that was wrong from the start.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Round index</strong> lets the number move between rounds. Each round is played off whatever index a player has when that round starts. Once a round has been played out, its indexes are <strong>frozen</strong>: they never move again, whatever you change afterwards, and whoever joins the trip later. Tap any player in Settings &gt; Players to see a round-by-round list showing exactly what each round is being played off, with frozen rounds marked.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Neither mode calculates a handicap. Golf's official index comes from a scoring record over many rounds, not from one weekend, so The Turn never invents one. What Round index does is let a number somebody else has updated take effect from the next round rather than the next trip.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>When it moves money.</strong> Changing an index re-scores holes that already have scores in them, so the app asks first and names the rounds that would be affected. It will not tell you how many strokes change, because there is no single answer: the weekend standings take strokes off the low man in the field, while games inside a foursome take them off the low man in that foursome, and moving one player's index can change who those low men are.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>Keeping it current.</strong> If a player's group index has moved since the trip copied it, their row in Settings &gt; Players says so and offers to match it. This is only offered while it can be taken safely, and never once it would re-score golf that has already been played.</p>`},
@@ -14249,10 +14314,10 @@ function _confirmSheet(opts){
   ov.appendChild(card);
   document.body.appendChild(ov);
   function close(){ov.remove();}
-  function dismiss(){close();if(typeof opts.onCancel==='function')opts.onCancel();}
+  function dismiss(){if(ov._busy)return;close();if(typeof opts.onCancel==='function')opts.onCancel();}
   ov.addEventListener('click',function(e){if(e.target===ov)dismiss();});
   card.querySelector('#_csCancel').addEventListener('click',dismiss);
-  card.querySelector('#_csOk').addEventListener('click',function(){close();if(typeof opts.onOk==='function')opts.onOk();});
+  card.querySelector('#_csOk').addEventListener('click',function(){if(opts.hold){opts.onOk(close);return;}close();if(typeof opts.onOk==='function')opts.onOk();});
 }
 window._pencilTakeoverConfirm=function(){
   if(isReadOnly)return;
