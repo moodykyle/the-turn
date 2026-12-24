@@ -2753,7 +2753,7 @@ function _s2CanSelfHeal(r){if(!_pencilActive())return true;var rr=r!=null?r:STAT
 function _amGroupAdmin(g){if(_simMember)return false;return !!(g&&g.role==='admin');}
 function canEditTrip(){if(!WK)return true;if(_simMember)return false;if(_simRunner)return true;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;if(_uid&&WK._tripAdmins&&WK._tripAdmins.indexOf(_uid)>=0)return true;if(!WK._groupId)return true;return false;}
 function canManageRunners(){if(_simMember||_simRunner)return false;if(!WK)return false;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;return false;}
-const APP_VERSION='v125.61';
+const APP_VERSION='v125.62';
 // Every fetch that populates _groupCache[gid]._members names THIS. Two column sets
 // feeding one cache meant the cached row shape depended on which fetch fired last;
 // one field was absent on the ordinary home-screen path and the member sheet blanked it.
@@ -5631,27 +5631,7 @@ async function renderHomeDashboard(){
       _grpListSyncing=false;
       const local=loadTrips();
       let changed=false;
-      results.forEach(function(sbTrips){
-        if(!sbTrips||!sbTrips.length)return;
-        sbTrips.forEach(function(t){
-          if(t.totalHoles>0&&t.holesPlayed>=t.totalHoles)t.complete=true;
-          const li=local.findIndex(function(x){return x.id===t.id;});
-          if(li<0){if(!_deletedTripIds.has(t.id)){local.unshift(t);changed=true;}}
-          else{
-            if(!local[li].group_id&&t.group_id){local[li].group_id=t.group_id;changed=true;}
-            // Badge reconciliation: scores are the source of truth and accumulate, so adopt the
-            // higher hole count to heal a device whose local snapshot lagged the server. Without
-            // this a completed round can show 0% on a device that did not enter it.
-            if((t.holesPlayed||0)>(local[li].holesPlayed||0)){
-              local[li].holesPlayed=t.holesPlayed;
-              local[li].totalHoles=t.totalHoles||local[li].totalHoles;
-              local[li].complete=!!t.complete;
-              if(t.winner)local[li].winner=t.winner;
-              changed=true;
-            }
-          }
-        });
-      });
+      results.forEach(function(sbTrips){if(_tripListAdopt(local,sbTrips))changed=true;});
       // Prune local trips that no longer exist in Supabase (deleted or never written)
       const allSbIds=new Set();results.forEach(function(sbTrips){if(sbTrips)sbTrips.forEach(function(t){allSbIds.add(t.id);});});
       // v123.42: results[i] is groups[i]'s list, the last is the solo rounds. null means that fetch
@@ -5887,7 +5867,73 @@ window.openGroupPage = function(gid){
   try{homeNavSet('groups');}catch(e){}
   window.scrollTo(0,0);
   renderGroupPage(gid);
+  _gpWatch();_gpSync(gid);
 };
+
+// v125.62: one list for Home and the group page. Adds what the server has and this phone does not, and takes the higher hole
+// count: scores are the source of truth and accumulate, so a phone whose saved copy lagged is healed. True if it changed.
+function _tripListAdopt(local,sbTrips){
+  let changed=false;
+  (sbTrips||[]).forEach(function(t){
+    if(t.totalHoles>0&&t.holesPlayed>=t.totalHoles)t.complete=true;
+    const li=local.findIndex(function(x){return x.id===t.id;});
+    if(li<0){if(!_deletedTripIds.has(t.id)){local.unshift(t);changed=true;}return;}
+    if(!local[li].group_id&&t.group_id){local[li].group_id=t.group_id;changed=true;}
+    if((t.holesPlayed||0)>(local[li].holesPlayed||0)){
+      local[li].holesPlayed=t.holesPlayed;
+      local[li].totalHoles=t.totalHoles||local[li].totalHoles;
+      local[li].complete=!!t.complete;
+      if(t.winner)local[li].winner=t.winner;
+      if(t.roundStatus)local[li].roundStatus=t.roundStatus;
+      changed=true;
+    }
+  });
+  return changed;
+}
+// v125.62 (Kyle, 24 Dec: "had to open and close the group to pick me up"): the page on screen keeps up by itself.
+var _gpTimer=null,_gpBusy=false,_gpTouchAt=0,_gpDown=false;
+['touchstart','touchmove','touchend','touchcancel','pointerdown','scroll'].forEach(function(e){window.addEventListener(e,function(){_gpTouchAt=Date.now();if(e==='touchstart')_gpDown=true;if(e==='touchend'||e==='touchcancel')_gpDown=false;},{passive:true,capture:true});});
+// Rows open by their place in the list, so the list never changes under a finger or behind an open sheet.
+function _gpHold(){
+  if(_gpDown||Date.now()-_gpTouchAt<800)return true;
+  var ov=document.getElementById('hmMemberSheetOverlay');
+  return !!((ov&&ov.style.display&&ov.style.display!=='none')||document.getElementById('confirmSheet')||document.getElementById('roundMenu'));
+}
+function _gpWatch(){
+  if(_gpTimer)return;
+  _gpTimer=setInterval(function(){var gid=_gpOpenGid();if(!gid){clearInterval(_gpTimer);_gpTimer=null;return;}_gpSync(gid);},15000);
+}
+async function _gpSync(gid){
+  if(_gpBusy||!navigator.onLine||document.visibilityState==='hidden'||!gid||_gpOpenGid()!==gid)return;
+  _gpBusy=true;
+  try{
+    const got=await Promise.all([
+      fetch(SB_URL+'/rest/v1/group_members?group_id=eq.'+encodeURIComponent(gid)+'&select='+GM_COLS,{headers:{'apikey':SB_KEY,'Authorization':'Bearer '+sbBearer(),'Accept':'application/json'}}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;}),
+      s2LoadTripList(gid,true).catch(function(){return null;})]);
+    for(let i=0;i<20&&_gpHold();i++)await new Promise(function(r){setTimeout(r,500);});
+    if(_gpHold()||_gpOpenGid()!==gid)return;
+    const g=_groupCache[gid],mem=got[0],list=got[1];let changed=false;
+    if(Array.isArray(mem)&&mem.length){
+      _sortMembers(mem);
+      if(JSON.stringify(mem)!==JSON.stringify(g._members||[])){g._members=mem;changed=true;}
+      const u=sbCurrentUser(),me=u&&mem.find(function(m){return m.user_id===u.id;});
+      if(me&&me.role&&me.role!==g.role){g.role=me.role;changed=true;}
+    }
+    if(list){
+      const local=loadTrips(),ids=new Set(list.map(function(t){return t.id;}));
+      let tc=_tripListAdopt(local,list);
+      // Deleted on another phone. A trip with work the server has not seen stays (v125.44).
+      const keep=local.filter(function(t){return t.group_id!==gid||ids.has(t.id)||_pendHas(t.id);});
+      if(keep.length<local.length)tc=true;
+      if(tc){saveTrips(keep);changed=true;}
+    }
+    if(changed)renderGroupPage(gid);
+  }finally{_gpBusy=false;}
+}
+function _gpResume(){if(document.visibilityState==='visible')_gpSync(_gpOpenGid());}
+document.addEventListener('visibilitychange',_gpResume);
+window.addEventListener('focus',_gpResume);
+window.addEventListener('online',_gpResume);
 
 window._gpBack=function(){window.homeNavGo(_gpFrom||'groups');};
 // v125.50: a group deleted or left closes its own page, if that page is on screen.
@@ -6343,10 +6389,9 @@ function _acctSheet(p,note){
   if(Object.keys(_pendAll()).length)h+=li('Scores on this phone that have not been sent yet are lost.');
   doom.forEach(g=>{
     const w=[];if(g.trips)w.push(_acctN(g.trips,'trip'));if(g.rounds)w.push(_acctN(g.rounds,'round'));
-    h+='<label style="display:flex;gap:11px;align-items:flex-start;margin-top:14px;padding:12px;border-radius:10px;border:1px solid #C9372C;background:rgba(201,55,44,.13);color:var(--color-text-primary)">'
-      +'<input type="checkbox" class="_daTick" data-g="'+_gtEsc(g.group_id)+'" style="width:20px;height:20px;margin:1px 0 0;flex-shrink:0;accent-color:#C9372C"/>'
-      +'<span style="min-width:0;overflow-wrap:anywhere"><strong style="font-weight:600">Also delete '+_gtEsc(g.name)+(w.length?' and its '+w.join(' and '):'')+'</strong><br>'
-      +'<span style="font-size:13px;color:var(--color-text-secondary)">Nobody else in it has an account, so nobody could open it.'+(w.length?' Scores and money go too.':'')+'</span></span></label>';
+    h+='<div class="_daDoom" style="margin-top:14px;padding:12px;border-radius:10px;border:1px solid #C9372C;background:rgba(201,55,44,.13);color:var(--color-text-primary);overflow-wrap:anywhere">'
+      +'<strong style="font-weight:600">'+_gtEsc(g.name)+(w.length?' and its '+w.join(' and '):'')+' will be deleted too</strong><br>'
+      +'<span style="font-size:13px;color:var(--color-text-secondary)">Nobody else in it has an account, so nobody could open it.'+(w.length?' Scores and money go too.':'')+'</span></div>';
   });
   const body='<div style="text-align:left;font-size:14px;line-height:1.45"><div style="max-height:44vh;overflow-y:auto;-webkit-overflow-scrolling:touch">'+h+'</div>'
     +'<label for="_daWord" style="display:block;margin:16px 0 6px;font-size:13px">Type '+B('DELETE')+" to confirm. This can't be undone.</label>"
@@ -6354,14 +6399,14 @@ function _acctSheet(p,note){
     +'<div id="_daErr" class="ts-danger" role="alert" style="display:none;font-size:13px;margin-top:8px"></div></div>';
   _confirmSheet({title:'Delete your account?',body:body,okLabel:'Delete account',danger:true,hold:true,onOk:_acctGo});
   const ov=document.getElementById('confirmSheet'),word=document.getElementById('_daWord');
+  ov._ids=doom.map(g=>g.group_id);
   word.addEventListener('input',_acctReady);
-  ov.querySelectorAll('._daTick').forEach(c=>c.addEventListener('change',_acctReady));
   _acctReady();
 }
 function _acctReady(){
   const ov=document.getElementById('confirmSheet'),ok=document.getElementById('_csOk'),w=document.getElementById('_daWord');
   if(!ov||!ok||!w)return false;
-  const go=!ov._busy&&w.value.trim().toUpperCase()==='DELETE'&&[].every.call(ov.querySelectorAll('._daTick'),c=>c.checked);
+  const go=!ov._busy&&w.value.trim().toUpperCase()==='DELETE';
   ok.disabled=!go;ok.style.opacity=go?'':'.4';
   return go;
 }
@@ -6370,7 +6415,7 @@ async function _acctGo(close){
   const ov=document.getElementById('confirmSheet'),ok=document.getElementById('_csOk'),err=document.getElementById('_daErr');
   const say=m=>{ov._busy=false;ok.textContent='Delete account';_acctReady();err.textContent=m;err.style.display='block';};
   if(!navigator.onLine){say('You need to be online to delete your account.');return;}
-  const ids=[].map.call(ov.querySelectorAll('._daTick'),c=>c.dataset.g);
+  const ids=ov._ids;
   ov._busy=true;ok.disabled=true;ok.style.opacity='.4';ok.textContent='Deleting...';err.style.display='none';
   let r=null;
   try{r=await _acctRpc('delete_my_account',{p_confirm:'DELETE',p_groups:ids});}
@@ -6965,7 +7010,7 @@ function _qrLaunchRound(){
   // above initState, or the team builders read the outgoing trip's foursomes.
   _pendSwitch();
   WK=null;STATE=null;isReadOnly=false;viewingTripId=null;
-  const n=_qrS.n;
+  let n=_qrS.n;
   const cn=_qrS.course||Object.keys(CATALOG)[0];
   const holes=_qrS.holes;
   const nineHole=holes==='front'?'front':holes==='back'?'back':null;
@@ -6993,6 +7038,7 @@ function _qrLaunchRound(){
     }
     resolveDisplayNames(players);
   }
+  n=players.length; // v125.62: in a group round _qrS.n is the most it can hold, not the number picked
   // player_library write retired - players stored in WK.players with the round
   window._qrClose();
 
@@ -18458,7 +18504,7 @@ function _gsSkinsSetupBody(r){
   const team=WK.skinsFmt==='team',few=WK.players.length<4;
   let h=_gsSec('Format');
   h+=_gsRow('Segments',roundHoleCount(r)===9?'One game over 9 holes, or three 3-hole games':'One game over 18 holes, or separate 9s or 6s',_gsSeg(_gsSegOpts(r),sG,'setSkinsGamesForRound('+r+',parseInt(VAL))',true),true);
-  h+=_gsRow('Play as','2 v 2, or solo',_gsSeg([['team','Team'],['individual','Individual']],team?'team':'individual','_setSkinsFmt('+r+',VAL)',true),false,few,'Team needs 4 players');
+  h+=_gsRow('Play as',few?'Team needs 4 players':'2 v 2, or solo',_gsSeg([['team','Team'],['individual','Individual']],team?'team':'individual','_setSkinsFmt('+r+',VAL)',true),false,few&&!team,'Team needs 4 players');
   h+=_gsSec('Money');
   h+=_gsRow('Per skin','Each skin won<br>±$1 or type any',_gsMoney('skinsVal',r,_gsStakePh('skinsVal',r,WK.skinsVal||5),1));
   h+=_gsSettleRow(WK.skinsSettle||'perplayer','WK.skinsSettle=VAL;autoSave();s2WriteActive()',!team,'Team skins only');
@@ -20055,7 +20101,7 @@ function renderSkinsBoxWrap(){
   const r=STATE.currentRound,hi=STATE.currentHole;
   const _sbfi=isMultiFlight(r)?(getFlightPick(r)||0):0;
   const sG=skinsGamesForRound(r,_sbfi),_th_sk5=roundHoleCount(r),si=segForHole(hi-holeOffset(r),sG,_th_sk5),seg=getSegments(sG,_th_sk5)[si];if(!gameOnFs('skins',r,_sbfi)){wrap.innerHTML='';return;}const _sbfp=flightsForRound(r)[_sbfi]||[];
-  if(WK.skinsFmt==='team'&&WK.players.length<4){wrap.innerHTML=`<div class="calc-box" style="margin-top:0.75rem"><div class="calc-hd">Skins</div><div style="padding:10px 12px;font-size:13px;color:var(--color-text-secondary)">Team Skins requires 4 players. For 2-player games, use Individual Skins format (Options \u2192 Skins \u2192 Format).</div></div>`;return;}
+  if(WK.skinsFmt==='team'&&WK.players.length<4){wrap.innerHTML=`<div class="calc-box" style="margin-top:0.75rem"><div class="calc-hd">Skins</div><div style="padding:10px 12px;font-size:13px;color:var(--color-text-secondary)">Team Skins needs 4 players. On the Games tab, open the Skins settings and set Play as to Individual.</div></div>`;return;}
   const skTeam=STATE.skinsTeams?.[r]?.[_sbfi]?.[si];
   if(WK.skinsFmt==='team'&&(!skTeam||!skTeam[0]||!skTeam[1])||WK.skinsFmt==='team'&&(skTeam&&(!skTeam[0].length||!skTeam[1].length))){wrap.innerHTML=`<div class="calc-box" style="margin-top:0.75rem"><div class="calc-hd">Skins</div><div style="padding:10px 12px;font-size:13px;color:var(--color-text-secondary)">Set teams in the Games tab to calculate skins.</div></div>`;return;}
   const carry=skinsCarryAt(r,hi,_sbfi);
@@ -20141,7 +20187,7 @@ function renderSkinsRound(){
   const r=STATE.gamesViewRound!==undefined?STATE.gamesViewRound:STATE.currentRound;
   const el=document.getElementById('gamesContent');
   if(!gameOn('skins',r)){el.innerHTML='<div style="text-align:center;color:var(--color-text-secondary);padding:2rem 0">Skins is off for this round</div>';return;}
-  if(WK.skinsFmt==='team'&&WK.players.length<4){el.innerHTML='<div style="text-align:center;color:var(--color-text-secondary);padding:2rem 0">Team Skins requires 4 players. Switch to Individual format in Setup for smaller groups.</div>';return;}
+  if(WK.skinsFmt==='team'&&WK.players.length<4){el.innerHTML='<div style="text-align:center;color:var(--color-text-secondary);padding:2rem 0">Team Skins needs 4 players. Open the Skins settings and set Play as to Individual.</div>';return;}
   const multi=isMultiFlight(r);const fl=flightsForRound(r);
   if(!multi){el.innerHTML=_renderSkinsFlightBlock(r,0,null);return;}
   if(STATE.skinsViewFlight===undefined||STATE.skinsViewFlight===null)STATE.skinsViewFlight=-1;
