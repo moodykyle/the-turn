@@ -145,6 +145,7 @@ body{background:#F4F1E8;color:#111;font-family:-apple-system,BlinkMacSystemFont,
 .opt-menu-title{font-weight:600;font-size:15px;color:var(--color-text-primary);}
 /* v125.32: the round sheet. Course with its town and a Change button; tees as equal tiles in two columns. */
 .su-card.rs-card{padding:0;}
+#suRdSheet .grp-sheet-inner{max-height:calc(100vh - 12px - env(safe-area-inset-top));max-height:calc(100dvh - 12px - env(safe-area-inset-top));overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
 .rs-sec{padding:14px 16px;}
 .rs-sep{height:0.5px;background:var(--color-border-tertiary);margin:0 16px;}
 .rs-lbl{font-size:11px;font-weight:700;letter-spacing:0.08em;color:var(--color-text-secondary);}
@@ -2777,7 +2778,7 @@ function _s2CanSelfHeal(r){if(!_pencilActive())return true;var rr=r!=null?r:STAT
 function _amGroupAdmin(g){if(_simMember)return false;return !!(g&&g.role==='admin');}
 function canEditTrip(){if(!WK)return true;if(_simMember)return false;if(_simRunner)return true;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;if(_uid&&WK._tripAdmins&&WK._tripAdmins.indexOf(_uid)>=0)return true;if(!WK._groupId)return true;return false;}
 function canManageRunners(){if(_simMember||_simRunner)return false;if(!WK)return false;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;return false;}
-const APP_VERSION='v125.63';
+const APP_VERSION='v125.64';
 // Every fetch that populates _groupCache[gid]._members names THIS. Two column sets
 // feeding one cache meant the cached row shape depended on which fetch fired last;
 // one field was absent on the ordinary home-screen path and the member sheet blanked it.
@@ -9187,10 +9188,13 @@ function updateTabDimming(){
 // must agree with it: Four-Ball's flag is fbOn, not fourballOn, and a second copy of
 // that fact is exactly how the game ended up switched on in a lane nobody read.
 function gameFlagKey(game){return game==='fourball'?'fbOn':game+'On';}
+// v125.64: a trip round played Scramble or Alt shot has no side games, whatever its flags say.
+function _noGames(r){return typeof _trScr==='function'&&!!_trScr(r);}
 function gameOn(game,r){
   if(!WK||!WK.rounds||!WK.rounds[r])return false;
   const rd=WK.rounds[r];
   if(game==='twos')return!!WK.twosOn;
+  if(_noGames(r))return false;
   const _k=gameFlagKey(game);
   if(rd[_k]===true)return true;
   // On in ANY lane means on for the round: this is the gate settlement, the Bets tab and
@@ -9205,7 +9209,7 @@ function gameOnAny(game){
   return WK.rounds.some((_,r)=>gameOn(game,r));
 }
 function roundVal(key,r,tripDefault){return WK.rounds[r]?.[key]??tripDefault;}
-function gameOnFs(game,r,fi){if(!WK||!WK.rounds||!WK.rounds[r])return false;const rd=WK.rounds[r];if(!rd.independentGames||fi==null||game==='twos')return gameOn(game,r);const _k=gameFlagKey(game);const _fg=rd.fsGames;const _f=Array.isArray(_fg)?_fg[fi]:null;if(_f&&_f[_k]===true)return true;return rd[_k]===true;}
+function gameOnFs(game,r,fi){if(!WK||!WK.rounds||!WK.rounds[r])return false;const rd=WK.rounds[r];if(game!=='twos'&&_noGames(r))return false;if(!rd.independentGames||fi==null||game==='twos')return gameOn(game,r);const _k=gameFlagKey(game);const _fg=rd.fsGames;const _f=Array.isArray(_fg)?_fg[fi]:null;if(_f&&_f[_k]===true)return true;return rd[_k]===true;}
 // The four answers to "what happens when a match reaches five holes". One key, so
 // there is no illegal combination for a read site to reconcile. Order is the order
 // the selector shows them in; the third column is the line under the selector.
@@ -9787,12 +9791,12 @@ function twosStaleNote(){
 // The cap is per PLAYER, because the pot is. Netting it off the field minimum instead would
 // throw away a 2 the full foursome really made on hole 15, which is the wrong fix and the
 // one this game invites.
-function calcTwos(){return WK.players.map((_,pi)=>{let c=0;WK.rounds.forEach((_,r)=>{const _off_t=holeOffset(r),_n_t=roundHoleCount(r),_fi_t=_fsOfPlayer(r,pi);for(let h=_off_t;h<_off_t+_n_t;h++){if(_mpHoleDead(r,_fi_t,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)c++;}});return c;});}
+function calcTwos(){return WK.players.map((_,pi)=>{let c=0;WK.rounds.forEach((_,r)=>{if(_noGames(r))return;const _off_t=holeOffset(r),_n_t=roundHoleCount(r),_fi_t=_fsOfPlayer(r,pi);for(let h=_off_t;h<_off_t+_n_t;h++){if(_mpHoleDead(r,_fi_t,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)c++;}});return c;});}
 // The hits list under the money row. Same bounds as calcTwos, deliberately: a 2 the pot did
 // not pay must not be listed as one it did, and one it DID pay must not be missing. Lost its
 // standings gate in v120.34 alongside calcTwos; the two must move together or the list and
 // the money disagree.
-function calcTwosDetail(){return WK.players.map((_,pi)=>{const hits=[];WK.rounds.forEach((_,r)=>{const _off_td=holeOffset(r),_n_td=roundHoleCount(r),_fi_td=_fsOfPlayer(r,pi);for(let h=_off_td;h<_off_td+_n_td;h++){if(_mpHoleDead(r,_fi_td,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)hits.push(roundLabel(r)+' H'+(h+1));}});return hits;});}
+function calcTwosDetail(){return WK.players.map((_,pi)=>{const hits=[];WK.rounds.forEach((_,r)=>{if(_noGames(r))return;const _off_td=holeOffset(r),_n_td=roundHoleCount(r),_fi_td=_fsOfPlayer(r,pi);for(let h=_off_td;h<_off_td+_n_td;h++){if(_mpHoleDead(r,_fi_td,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)hits.push(roundLabel(r)+' H'+(h+1));}});return hits;});}
 function renderBanner(){document.getElementById('banner').innerHTML='';}
 function helpAccordionHtml(){
   const sections=[
@@ -12443,7 +12447,7 @@ function _launchPadHtml(r){
       +'<span class="lp-sub">Add players, change handicaps</span></div>';
   else h+='<div class="lp-tool lp-foursomes" onclick="window._lpFoursomes()">Configure foursomes'
     +'<span class="lp-sub">Move players between groups</span></div>';
-  h+='<div class="lp-tool lp-games" onclick="window._lpGames()">Select games'
+  if(!_noGames(r))h+='<div class="lp-tool lp-games" onclick="window._lpGames()">Select games'
     +'<span class="lp-sub">Choose what this group is playing for</span></div>';
   h+='</div></div>';
   return h;
@@ -14899,17 +14903,6 @@ window._suRdOpen=function(ri){
   let b='<div class="rs-sec rs-crs"><div class="rs-ct"><div class="rs-lbl">COURSE</div>'
     +(rd.courseName?'<div class="rs-nm">'+_gtEsc(courseDisp(rd.courseName))+'</div>'+(_qrwPlace(rd.courseName)?'<div class="rs-sub">'+_gtEsc(_qrwPlace(rd.courseName))+'</div>':''):'<div class="rs-nm empty">No course yet</div>')+'</div>'
     +(ro?'':'<button type="button" class="act-edit rs-chg" onclick="'+pk+'">'+(rd.courseName?'Change':'Pick a course')+'</button>')+'</div>';
-  if(tOpts){
-    const ml=(c.tees.male||[]),fl=(c.tees.female||[]),both=ml.length&&fl.length;
-    const grid=function(g,list){return '<div class="rs-grid">'+list.map(function(t){const on=tg===g&&t.tee_name===tn;
-      return '<button type="button" class="rs-tee'+(on?' on':'')+'" aria-pressed="'+on+'" data-v="'+_gtEsc(g+'|'+t.tee_name)+'"'+(ro?' disabled':' onclick="window._suRdSet('+ri+',\'tee\',this.dataset.v)"')+'><span class="rs-dot" style="background:'+_gcaTeeColor(t.tee_name,list)+'"></span><span class="rs-tn">'+_gtEsc(t.tee_name)+'</span></button>';}).join('')+'</div>';};
-    const st=tObj?[tObj.course_rating?tObj.course_rating+' rating':'',tObj.slope_rating?tObj.slope_rating+' slope':'',tObj.total_yards?Number(tObj.total_yards).toLocaleString()+' yds':''].filter(Boolean).join(' \u00b7 '):'';
-    b+='<div class="rs-sep"></div><div class="rs-sec"><div class="rs-lbl">TEES</div>'
-      +(ml.length?(both?'<div class="rs-g">Men&#39;s</div>':'')+grid('male',ml):'')
-      +(fl.length?(both?'<div class="rs-g">Women&#39;s</div>':'')+grid('female',fl):'')
-      +(st?'<div class="rs-stat">'+st+'</div>':'')+'</div>';
-  }
-  if(rd.nineHole||ov.dataset.nine==='1')b+='<div class="rs-sep"></div><div class="rs-sec">'+_gsRow('Holes','',_gsSeg([['front','Front 9'],['back','Back 9'],['18','18']],rd.nineHole||'18',"window._suRdSet("+ri+",'nine',VAL)",true))+'</div>';
   // v125.57: how the round is played. Not on a cup round, where the lineup sets it.
   if(!rd.isE9&&!(typeof _cupOwns==='function'&&_cupOwns(ri))){
     const _sc=_trScr(ri),_L=_sc?_trGet(ri):null,_ed=!ro&&!_cupLuLocked(ri);
@@ -14923,12 +14916,24 @@ window._suRdOpen=function(ri){
     }
     b+='</div>';
   }
+  if(tOpts){
+    const ml=(c.tees.male||[]),fl=(c.tees.female||[]),both=ml.length&&fl.length;
+    const grid=function(g,list){return '<div class="rs-grid">'+list.map(function(t){const on=tg===g&&t.tee_name===tn;
+      return '<button type="button" class="rs-tee'+(on?' on':'')+'" aria-pressed="'+on+'" data-v="'+_gtEsc(g+'|'+t.tee_name)+'"'+(ro?' disabled':' onclick="window._suRdSet('+ri+',\'tee\',this.dataset.v)"')+'><span class="rs-dot" style="background:'+_gcaTeeColor(t.tee_name,list)+'"></span><span class="rs-tn">'+_gtEsc(t.tee_name)+'</span></button>';}).join('')+'</div>';};
+    const st=tObj?[tObj.course_rating?tObj.course_rating+' rating':'',tObj.slope_rating?tObj.slope_rating+' slope':'',tObj.total_yards?Number(tObj.total_yards).toLocaleString()+' yds':''].filter(Boolean).join(' \u00b7 '):'';
+    b+='<div class="rs-sep"></div><div class="rs-sec"><div class="rs-lbl">TEES</div>'
+      +(ml.length?(both?'<div class="rs-g">Men&#39;s</div>':'')+grid('male',ml):'')
+      +(fl.length?(both?'<div class="rs-g">Women&#39;s</div>':'')+grid('female',fl):'')
+      +(st?'<div class="rs-stat">'+st+'</div>':'')+'</div>';
+  }
+  if(rd.nineHole||ov.dataset.nine==='1')b+='<div class="rs-sep"></div><div class="rs-sec">'+_gsRow('Holes','',_gsSeg([['front','Front 9'],['back','Back 9'],['18','18']],rd.nineHole||'18',"window._suRdSet("+ri+",'nine',VAL)",true))+'</div>';
   const del=WK.rounds.length>1&&!ro;
+  const _st=ov.firstElementChild?ov.firstElementChild.scrollTop:0; // a pick redraws the sheet; stay where it was
   ov.innerHTML='<div class="grp-sheet-inner su-sh"><div class="grp-sheet-pill"></div><div class="grp-sheet-title">'+roundLabel(ri)+'</div>'
     +'<div class="su-card rs-card">'+b+'</div>'
     +'<button type="button" class="su-shdone" onclick="window._suRdClose()">Done</button>'
     +(del?'<button type="button" class="su-shrm-l" onclick="window._suRdClose();removeRound('+ri+')">Remove '+roundLabel(ri)+' from the trip</button>':'')+'</div>';
-  ov.style.display='flex';ov.dataset.ri=ri;
+  ov.style.display='flex';ov.dataset.ri=ri;if(_st)ov.firstElementChild.scrollTop=_st;
 };
 window._suRdClose=function(){const ov=document.getElementById('suRdSheet');if(ov)ov.remove();};
 window._suRdSet=function(ri,k,v){
@@ -14936,6 +14941,13 @@ window._suRdSet=function(ri,k,v){
   if(k==='course')window._wkSetCourse(ri,v);
   else if(k==='tee')window._wkSetTee(ri,v);
   else if(k==='nine'){WK.rounds[ri].nineHole=v==='18'?null:v;autoSave();renderWeekendPanel();}
+  else if(k==='fmt'&&v!=='own'&&!_trScr(ri)&&_rdGamesOn(ri).length){
+    const L=_rdGamesOn(ri).map(function(d){return d.label;}),nm=v==='as'?'Alt shot':'Scramble';
+    const back=function(){if(document.getElementById('suRdSheet'))window._suRdOpen(ri);};
+    _confirmSheet({icon:'ti-alert-triangle',warn:true,title:'Switch to '+nm+'?',body:(v==='as'?'Alt shot':'A scramble')+' has no side games, so '+(L.length>1?L.slice(0,-1).join(', ')+' and '+L[L.length-1]+' come':L[0]+' comes')+' off this round.',okLabel:'Switch',
+      onOk:function(){window._trSetPlay(ri,k,v);renderWeekendPanel();back();},onCancel:back});
+    return;
+  }
   else if(k==='fmt'||k==='size'){window._trSetPlay(ri,k,v);renderWeekendPanel();}
   if(document.getElementById('suRdSheet'))window._suRdOpen(ri);
 };
@@ -15070,11 +15082,15 @@ function _trApply(r){
   return true;
 }
 // The round sheet's PLAY rows. Own ball takes the scramble off; a new team size starts the teams again.
+// v125.64: the games a round has on, by name; taking them off keeps their settings.
+function _trFmtA(r){return _trGet(r).fmt==='as'?'alt shot':'a scramble';}
+function _rdGamesOn(r){return GAME_DEFS.filter(function(d){return !d.tripLevel&&gameOn(d.id,r);});}
+function _rdGamesOff(r){const rd=WK.rounds[r];GAME_DEFS.forEach(function(d){if(d.tripLevel)return;if(rd[d.onField])rd[d.onField]=false;(Array.isArray(rd.fsGames)?rd.fsGames:[]).forEach(function(f){if(f&&f[d.onField])f[d.onField]=false;});});}
 window._trSetPlay=function(ri,k,v){
   const rd=WK.rounds[ri];if(!rd||!canEditTrip()||rd.isE9||_cupLuLocked(ri)||(typeof _cupOwns==='function'&&_cupOwns(ri)))return false;
   if(k==='fmt'){
     if(v==='own'){if(!rd.scr)return false;delete rd.scr;}
-    else if(v==='sc'||v==='as'){if(rd.scr)rd.scr.fmt=v;else rd.scr={fmt:v,n:2,m:[]};}
+    else if(v==='sc'||v==='as'){_rdGamesOff(ri);if(rd.scr)rd.scr.fmt=v;else rd.scr={fmt:v,n:2,m:[]};}
     else return false;
     _cupDirty();return true;
   }
@@ -17203,9 +17219,10 @@ const GAME_DEFS=[
   // gives it grindersOn with no special case.
   {id:'grinders',label:'Grinders',onField:'grindersOn',tripLevel:false,team:false}
 ];
-function _gsIsOn(def,r){return def.tripLevel?!!WK[def.onField]:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
+function _gsIsOn(def,r){return def.tripLevel?!!WK[def.onField]:_noGames(r)?false:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
 function _gsSetOn(def,r,on,lane){
   lane=(lane===undefined)?_gsLane():lane;
+  if(on&&!def.tripLevel&&_noGames(r))return;
   if(def.tripLevel){WK[def.onField]=on;}
   else if(lane==='both'){WK.rounds[r][def.onField]=on;}
   else{const fs=_gsEnsureFs(r);fs[lane][def.onField]=on;if(on)WK.rounds[r].independentGames=true;}
@@ -18178,7 +18195,7 @@ function _gsLaneLabelHtml(r){
 }
 function _gsEnsureFs(r){const rd=WK.rounds[r];const nf=flightsForRound(r).length;if(!Array.isArray(rd.fsGames))rd.fsGames=[];while(rd.fsGames.length<nf)rd.fsGames.push({});for(let i=0;i<rd.fsGames.length;i++){if(!rd.fsGames[i]||typeof rd.fsGames[i]!=='object')rd.fsGames[i]={};}return rd.fsGames;}
 function _gsIsShared(def,r){return def.tripLevel?!!WK[def.onField]:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
-function _gsLaneOn(def,r,lane){if(lane==='both')return _gsIsOn(def,r);if(def.tripLevel)return !!WK[def.onField];const rd=WK.rounds[r];if(rd&&rd[def.onField]===true)return true;const fs=rd&&Array.isArray(rd.fsGames)?rd.fsGames[lane]:null;return !!(fs&&fs[def.onField]===true);}
+function _gsLaneOn(def,r,lane){if(lane==='both')return _gsIsOn(def,r);if(def.tripLevel)return !!WK[def.onField];if(_noGames(r))return false;const rd=WK.rounds[r];if(rd&&rd[def.onField]===true)return true;const fs=rd&&Array.isArray(rd.fsGames)?rd.fsGames[lane]:null;return !!(fs&&fs[def.onField]===true);}
 window.switchGamesLane=function(lane){STATE.gamesLane=lane;STATE.fbCard=null;renderGamesTab();};
 function _gsShowBothModal(){const m=document.getElementById('gsBothModal');if(m)m.classList.add('visible');}
 window._gsCloseBothModal=function(){const m=document.getElementById('gsBothModal');if(m)m.classList.remove('visible');};
@@ -18189,6 +18206,7 @@ window._gsCancelIndep=function(){const m=document.getElementById('gsIndepConfirm
 window._gsOpenAddPicker=function(){
   if(!canEditTrip())return;
   const r=STATE.gamesViewRound!==undefined?STATE.gamesViewRound:STATE.currentRound;
+  if(_noGames(r))return;
   const _laneAP=_gsLane();
   // v124.9: the lane caption went; the sheet says where the game will go, the one moment it matters.
   const _apHd=document.getElementById('gsAddPickerHd');
@@ -18233,7 +18251,7 @@ window._gsAddGame=function(gameId){
   if(!canEditTrip())return;
   const r=STATE.gamesViewRound!==undefined?STATE.gamesViewRound:STATE.currentRound;
   const def=GAME_DEFS.find(d=>d.id===gameId);
-  if(!def)return;
+  if(!def||_noGames(r))return;
   const _lane=_gsLane();
   // Not a duplicate of the picker's grey-out: that only styles a row, and this
   // function is reachable directly from a row rendered before the roster changed.
@@ -19217,6 +19235,12 @@ function renderGamesTab(){
   const r=STATE.currentRound;
   STATE.gamesViewRound=r;
   renderRdPicker('ctxRdSel',r,'switchGamesRound',false);
+  if(_noGames(r)){
+    const _lb=document.getElementById('gamesLaneBar');if(_lb)_lb.innerHTML='';
+    const _gs=document.getElementById('gamesGameSel');_cupStrip(_gs);_gs.innerHTML='';
+    document.getElementById('gamesContent').innerHTML='<div class="gs-empty-state">No side games in '+_trFmtA(r)+'.<br><span style="color:var(--color-text-tertiary);font-size:12px">Teams play one ball. Their scores are on the Scores tab.</span></div>';
+    return;
+  }
   const _mf=isMultiFlight(r);
   const _laneBar=document.getElementById('gamesLaneBar');
   if(_laneBar){if(_mf){const _fl=flightsForRound(r);let _lh='<div class="gf-filter">';_fl.forEach((_,fi)=>{_lh+='<button class="'+(_gsLane()===fi?'on':'')+'" onclick="switchGamesLane('+fi+')">'+(_fl.length>3?'F':'Foursome ')+(fi+1)+'</button>';});_lh+='<button class="'+(_gsLane()==='both'?'on':'')+'" onclick="switchGamesLane(\'both\')">All</button></div>';_laneBar.innerHTML=_lh;}else{_laneBar.innerHTML='';if(_gsLane()!=='both')STATE.gamesLane='both';}}
