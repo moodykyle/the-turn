@@ -1582,6 +1582,22 @@ html body.cup-trip.force-dark .game-pill.add-pill{background:#2C4F8F;border-colo
 #opt-panel-scrteams .lu-p.add{border-style:solid;}
 .lu-q{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
 .rs-teams{margin-top:8px;}
+.rs-pot{border-top:0.5px solid var(--color-border-tertiary);}.rs-pot:disabled{opacity:.5;}
+/* v125.65: the Low team pot sheet. A fixed height, so nothing moves as places come and go. */
+#trPotSheet .grp-sheet-inner{height:min(780px,calc(100vh - 48px - env(safe-area-inset-top)));height:min(780px,calc(100dvh - 48px - env(safe-area-inset-top)));overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
+.tp-card{padding:2px 14px;}
+.tp-row{display:flex;align-items:center;min-height:45px;gap:8px;border-top:0.5px solid var(--color-border-tertiary);}
+.tp-row>b{width:38px;flex-shrink:0;font-size:15px;font-weight:600;}
+.tp-d{flex:1;min-width:0;font-size:13px;color:var(--color-text-secondary);}
+.tp-row.tp-pot{justify-content:space-between;font-size:15px;font-weight:600;}
+.tp-last{width:136px;text-align:center;font-size:15px;font-weight:600;}
+#trPotSheet .gs-money{width:136px;box-sizing:border-box;}
+#trPotSheet .gs-money input.ie-num,#trPotSheet .gs-money .tp-n{flex:1;width:0;min-width:0;padding:0;text-align:center;font-size:15px;font-weight:600;color:var(--color-text-primary);}
+#trPotSheet .gs-money button{flex-shrink:0;}
+#trPotSheet .gs-money button:disabled{opacity:.35;}
+#trPotSheet .pm-note{margin-bottom:12px;}
+@media(max-width:349px){#trPotSheet .gs-money,.tp-last{width:118px;}.tp-row>b{width:32px;}.tp-d{font-size:12px;}}
+.tr-mn{font-size:13px;font-weight:600;white-space:nowrap;margin-right:6px;}
 .rs-note{margin-top:8px;}.cup-strip{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;margin:0 0 10px;padding:10px 14px;border-radius:12px;border:0.5px solid var(--color-border-secondary);background:var(--color-background-secondary);color:var(--color-text-primary);font:inherit;font-size:14px;text-align:left;cursor:pointer;}.cup-strip .ti{color:#C99A2E;font-size:17px;}.cup-strip .n{font-weight:500;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.cup-strip .sc{display:flex;gap:10px;font-size:13px;white-space:nowrap;}.cup-strip .sc .a{color:var(--cupA);font-weight:600;}.cup-strip .sc .b{color:var(--cupB);font-weight:600;}.cup-strip .ch{color:var(--color-text-tertiary);font-size:18px;line-height:1;}.cup-tag{display:inline-block;margin-left:5px;padding:0 5px;border-radius:5px;border:1px solid currentColor;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#C99A2E;vertical-align:1px;line-height:15px;}
 .gs-bstack{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0;}
 .gs-amt-off{opacity:0.45;pointer-events:none;}
@@ -2778,7 +2794,7 @@ function _s2CanSelfHeal(r){if(!_pencilActive())return true;var rr=r!=null?r:STAT
 function _amGroupAdmin(g){if(_simMember)return false;return !!(g&&g.role==='admin');}
 function canEditTrip(){if(!WK)return true;if(_simMember)return false;if(_simRunner)return true;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;if(_uid&&WK._tripAdmins&&WK._tripAdmins.indexOf(_uid)>=0)return true;if(!WK._groupId)return true;return false;}
 function canManageRunners(){if(_simMember||_simRunner)return false;if(!WK)return false;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;return false;}
-const APP_VERSION='v125.64';
+const APP_VERSION='v125.65';
 // Every fetch that populates _groupCache[gid]._members names THIS. Two column sets
 // feeding one cache meant the cached row shape depended on which fetch fired last;
 // one field was absent on the ordinary home-screen path and the member sheet blanked it.
@@ -9189,12 +9205,13 @@ function updateTabDimming(){
 // that fact is exactly how the game ended up switched on in a lane nobody read.
 function gameFlagKey(game){return game==='fourball'?'fbOn':game+'On';}
 // v125.64: a trip round played Scramble or Alt shot has no side games, whatever its flags say.
-function _noGames(r){return typeof _trScr==='function'&&!!_trScr(r);}
+// v125.65: asked about a game by id, a cup Scramble or Alt shot round has none either, except the cup's own match.
+function _noGames(r,g){return (typeof _trScr==='function'&&!!_trScr(r))||(!!g&&g!=='mp'&&typeof _cupOneBall==='function'&&_cupOneBall(r));}
 function gameOn(game,r){
   if(!WK||!WK.rounds||!WK.rounds[r])return false;
   const rd=WK.rounds[r];
   if(game==='twos')return!!WK.twosOn;
-  if(_noGames(r))return false;
+  if(_noGames(r,game))return false;
   const _k=gameFlagKey(game);
   if(rd[_k]===true)return true;
   // On in ANY lane means on for the round: this is the gate settlement, the Bets tab and
@@ -9209,7 +9226,7 @@ function gameOnAny(game){
   return WK.rounds.some((_,r)=>gameOn(game,r));
 }
 function roundVal(key,r,tripDefault){return WK.rounds[r]?.[key]??tripDefault;}
-function gameOnFs(game,r,fi){if(!WK||!WK.rounds||!WK.rounds[r])return false;const rd=WK.rounds[r];if(game!=='twos'&&_noGames(r))return false;if(!rd.independentGames||fi==null||game==='twos')return gameOn(game,r);const _k=gameFlagKey(game);const _fg=rd.fsGames;const _f=Array.isArray(_fg)?_fg[fi]:null;if(_f&&_f[_k]===true)return true;return rd[_k]===true;}
+function gameOnFs(game,r,fi){if(!WK||!WK.rounds||!WK.rounds[r])return false;const rd=WK.rounds[r];if(game!=='twos'&&_noGames(r,game))return false;if(!rd.independentGames||fi==null||game==='twos')return gameOn(game,r);const _k=gameFlagKey(game);const _fg=rd.fsGames;const _f=Array.isArray(_fg)?_fg[fi]:null;if(_f&&_f[_k]===true)return true;return rd[_k]===true;}
 // The four answers to "what happens when a match reaches five holes". One key, so
 // there is no illegal combination for a read site to reconcile. Order is the order
 // the selector shows them in; the third column is the line under the selector.
@@ -9791,12 +9808,12 @@ function twosStaleNote(){
 // The cap is per PLAYER, because the pot is. Netting it off the field minimum instead would
 // throw away a 2 the full foursome really made on hole 15, which is the wrong fix and the
 // one this game invites.
-function calcTwos(){return WK.players.map((_,pi)=>{let c=0;WK.rounds.forEach((_,r)=>{if(_noGames(r))return;const _off_t=holeOffset(r),_n_t=roundHoleCount(r),_fi_t=_fsOfPlayer(r,pi);for(let h=_off_t;h<_off_t+_n_t;h++){if(_mpHoleDead(r,_fi_t,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)c++;}});return c;});}
+function calcTwos(){return WK.players.map((_,pi)=>{let c=0;WK.rounds.forEach((_,r)=>{if(_noGames(r,'twos'))return;const _off_t=holeOffset(r),_n_t=roundHoleCount(r),_fi_t=_fsOfPlayer(r,pi);for(let h=_off_t;h<_off_t+_n_t;h++){if(_mpHoleDead(r,_fi_t,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)c++;}});return c;});}
 // The hits list under the money row. Same bounds as calcTwos, deliberately: a 2 the pot did
 // not pay must not be listed as one it did, and one it DID pay must not be missing. Lost its
 // standings gate in v120.34 alongside calcTwos; the two must move together or the list and
 // the money disagree.
-function calcTwosDetail(){return WK.players.map((_,pi)=>{const hits=[];WK.rounds.forEach((_,r)=>{if(_noGames(r))return;const _off_td=holeOffset(r),_n_td=roundHoleCount(r),_fi_td=_fsOfPlayer(r,pi);for(let h=_off_td;h<_off_td+_n_td;h++){if(_mpHoleDead(r,_fi_td,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)hits.push(roundLabel(r)+' H'+(h+1));}});return hits;});}
+function calcTwosDetail(){return WK.players.map((_,pi)=>{const hits=[];WK.rounds.forEach((_,r)=>{if(_noGames(r,'twos'))return;const _off_td=holeOffset(r),_n_td=roundHoleCount(r),_fi_td=_fsOfPlayer(r,pi);for(let h=_off_td;h<_off_td+_n_td;h++){if(_mpHoleDead(r,_fi_td,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)hits.push(roundLabel(r)+' H'+(h+1));}});return hits;});}
 function renderBanner(){document.getElementById('banner').innerHTML='';}
 function helpAccordionHtml(){
   const sections=[
@@ -14912,6 +14929,7 @@ window._suRdOpen=function(ri){
       const _tot=Math.floor(WK.players.length/_L.n),_f=_trTeams(_L);
       b+=_gsRow('Teams',_L.n===4?'Each foursome is a team':'Pairs in each foursome',_ed?_gsSeg([['2','2-man'],['4','4-man']],String(_L.n),"window._suRdSet("+ri+",'size',VAL)",false):'<span class="su-fixed">'+_L.n+'-man</span>',true)
         +'<button type="button" class="su-rdb rs-teams" onclick="window._suRdClose();window._trOpen('+ri+')"><span class="su-rt"><b>Pick teams</b><small>'+(!_f?'No teams yet':_f>=_tot?'All '+_tot+' teams set':_f+' of '+_tot+' teams set')+'</small></span><span class="su-ch" aria-hidden="true">›</span></button>'
+        +'<button type="button" class="su-rdb rs-pot"'+(_tot<2?' disabled':' onclick="window._suRdClose();window._trPotOpen('+ri+')"')+'><span class="su-rt"><b>Low team pot</b><small>'+_trPotLine(ri)+'</small></span><span class="su-ch" aria-hidden="true">›</span></button>'
         +'<div class="pm-note rs-note">One ball a team, gross. Doesn\'t count toward the weekend winner; it gets its own team leaderboard.</div>';
     }
     b+='</div>';
@@ -15016,6 +15034,134 @@ function _trFieldTeams(r){if(!_trScr(r))return [];const L=_trGet(r),out=[];
   L.m.forEach(function(card){card.forEach(function(t){if(t.every(function(v){return v!=null;}))out.push(t.map(function(pid){return WK.players.findIndex(function(p){return p.pid===pid;});}));});});return out;}
 // A trip team's name: its last names, with an initial where two players in the trip share one.
 function _trTeamName(pis){return pis.map(function(i){const p=WK.players[i]||{},dup=!!p.last&&WK.players.filter(function(q){return q.last===p.last;}).length>1;return (dup&&p.first?p.first[0]+'. ':'')+(p.last||_plFullName(p));}).join(' / ');}
+// v125.65: the Low team pot, rd.scr.pot={amt,pct}: dollars a player, and a whole percent a place, always 100 in all, no
+// place above the one before it. Reading never writes; anything malformed reads as no bet or the starting split.
+const _TR_SPLIT=[[100],[70,30],[50,30,20],[40,30,20,10],[35,25,18,12,10],[32,22,16,12,10,8],[30,21,15,11,9,8,6],[28,20,14,11,9,7,6,5],[26,19,14,11,9,7,6,4,4],[25,18,13,10,8,7,6,5,4,4]];
+function _trSplit(n){
+  if(_TR_SPLIT[n-1])return _TR_SPLIT[n-1].slice();
+  const w=[];for(let i=0;i<Math.min(n,100);i++)w.push(1/(i+2.5));return _trShare(w,100,100);
+}
+// Whole percents in proportion to w that add up to total: at least 1 each, none over cap, biggest first.
+function _trShare(w,total,cap){
+  const k=w.length,S=w.reduce(function(a,b){return a+b;},0),x=w.map(function(v){return total*v/S;}),o=x.map(Math.floor);
+  let left=total-o.reduce(function(a,b){return a+b;},0);
+  x.map(function(v,i){return i;}).sort(function(a,b){return (x[b]-o[b])-(x[a]-o[a])||a-b;}).forEach(function(i){if(left>0){o[i]++;left--;}});
+  for(let i=0;i<k;i++)while(o[i]<1){o[o.indexOf(Math.max.apply(null,o))]--;o[i]++;}
+  for(let i=0;i<k;i++)while(o[i]>cap){const j=o.findIndex(function(v){return v<cap;});if(j<0)break;o[i]--;o[j]++;}
+  return o.sort(function(a,b){return b-a;});
+}
+// How far place i can go: no more than the place above it, and enough left for the ones below (1 each) without any of
+// them passing it.
+function _trPctRange(p,i){
+  const rem=100-p.slice(0,i).reduce(function(a,b){return a+b;},0),k=p.length-1-i;
+  return [Math.ceil(rem/(k+1)),Math.min(i?p[i-1]:100,rem-k)];
+}
+function _trPctSet(p,i,v){
+  if(i>=p.length-1)return p.slice();
+  const R=_trPctRange(p,i),x=Math.max(R[0],Math.min(R[1],v)),up=p.slice(0,i).reduce(function(a,b){return a+b;},0);
+  return p.slice(0,i).concat([x],_trShare(p.slice(i+1),100-up-x,x));
+}
+function _trKeepPot(r,o){const x=WK.rounds[r]&&WK.rounds[r].scr;if(x&&x.pot)o.pot=x.pot;return o;}
+function _trPotGet(r){
+  const x=(WK.rounds[r]&&WK.rounds[r].scr&&WK.rounds[r].scr.pot)||{},a=+x.amt;
+  let p=Array.isArray(x.pct)?x.pct.slice():[100];
+  if(!p.length||p.some(function(v,i){return !Number.isInteger(v)||v<1||(i&&v>p[i-1]);})||p.reduce(function(s,v){return s+v;},0)!==100)p=_trSplit(p.length||1);
+  return {amt:a>0&&isFinite(a)?Math.round(a*100)/100:0,pct:p};
+}
+// More places set than teams playing: the places there are take it all.
+function _trPotPct(p,T){return T<1?[]:p.length<=T?p.slice():_trShare(p.slice(0,T),100,100);}
+function _trPotWord(P,T){const k=_trPotPct(P.pct,T).length;return k===1?'low team wins':'pays '+k+' places';}
+// The money. Whole teams only are in it. Paid once every team is through its own foursome's last hole; if play was
+// called early for some, all are ranked on the holes everyone played. Whole cents; it always adds to zero.
+function _trPotCalc(r){
+  if(!_trScr(r))return null;
+  const P=_trPotGet(r),n=_trGet(r).n,A=Math.round(P.amt*100),T=_trFieldTeams(r).filter(function(t){return t.every(function(i){return i>=0;});});
+  if(!(A>0)||T.length<2)return null;
+  const off=holeOffset(r),net=WK.players.map(function(){return 0;}),pct=_trPotPct(P.pct,T.length),pot=A*n*T.length;
+  const val=function(t,h){const w=STATE.scores[r]&&STATE.scores[r][h+off],v=w?w[t[0]]:null;return v==null?null:v;};
+  const len=T.map(function(t){return fsHoleCount(r,_fsOfPlayer(r,t[0]));}),need=Math.min.apply(null,len);
+  const out={pot:pot,pct:pct,teams:T.length,need:need,done:false,rows:[],net:net};
+  if(!T.every(function(t,k){for(let h=0;h<len[k];h++)if(val(t,h)==null)return false;return true;}))return out;
+  const R=T.map(function(t){let g=0;for(let h=0;h<need;h++)g+=val(t,h);return {t:t,g:g,c:0};}).sort(function(a,b){return a.g-b.g;});
+  const pl=pct.map(function(p){return Math.floor(pot*p/100);});pl[0]+=pot-pl.reduce(function(a,b){return a+b;},0);
+  for(let i=0;i<R.length;){
+    let j=i,c=0;while(j<R.length&&R[j].g===R[i].g){c+=pl[j]||0;j++;}
+    const sh=_fbSplitCents(c,j-i);
+    for(let k=i;k<j;k++){R[k].c=sh[k-i];R[k].pos=i+1;R[k].tie=j-i>1;R[k].each=_fbSplitCents(R[k].c,n);R[k].t.forEach(function(pi,q){net[pi]=(R[k].each[q]-A)/100;});}
+    i=j;
+  }
+  out.done=true;out.rows=R;return out;
+}
+function _trPotEd(r){return canEditTrip()&&!isReadOnly&&!(STATE.settledRounds||[]).includes(r)&&!isRoundLocked(r);}
+function _trPotLine(r){
+  const P=_trPotGet(r),T=Math.floor(WK.players.length/_trGet(r).n);
+  return T<2?'Needs two teams':!P.amt?'No bet':_cupM(P.amt)+' a player · '+_trPotWord(P,T);
+}
+// Its sheet, from the round sheet. Its height never changes, so a place added below does not move the button under a
+// thumb; an amount or a percent is written into the page as it stands.
+window._trPotOpen=function(r){
+  if(!_trScr(r))return;
+  let ov=document.getElementById('trPotSheet');
+  if(!ov){ov=document.createElement('div');ov.id='trPotSheet';ov.className='grp-sheet-overlay';ov.onclick=function(e){if(e.target===ov)window._trPotClose();};document.body.appendChild(ov);}
+  ov.dataset.ri=r;window._trPotSeen={};window._trPotBase=null;ov.innerHTML='';_trPotDraw();ov.style.display='flex';
+};
+window._trPotClose=function(){
+  const ov=document.getElementById('trPotSheet');if(!ov)return;const r=+ov.dataset.ri;ov.remove();
+  if(STATE&&STATE.optPanel==='weekend')window._suRdOpen(r);
+};
+function _trPotDraw(){
+  const ov=document.getElementById('trPotSheet');if(!ov)return;
+  const r=+ov.dataset.ri,ed=_trPotEd(r),n=_trGet(r).n,T=Math.floor(WK.players.length/n),P=_trPotGet(r),p=_trPotPct(P.pct,T);
+  const st=function(k,i,name){const a=k+','+i;return '<div class="gs-money"><button type="button" aria-label="Less, '+name+'" data-b="'+a+',-1"'+(ed?'':' disabled')+' onclick="window._trPotStep(\''+k+'\','+i+',-1)">\u2212</button>'
+    +(k==='n'?'<span class="tp-n" data-v="'+a+'"></span>':'<input class="ie-num" type="text" inputmode="decimal" aria-label="'+name+'" data-v="'+a+'"'+(k==='amt'?' placeholder="$0"':'')+(ed?'':' disabled')+' onfocus="this.select()" onchange="window._trPotType(\''+k+'\','+i+',this.value)"/>')
+    +'<button type="button" aria-label="More, '+name+'" data-b="'+a+',1"'+(ed?'':' disabled')+' onclick="window._trPotStep(\''+k+'\','+i+',1)">+</button></div>';};
+  const row=function(i){const o=(i+1)+_ordSuffix(i+1);return '<div class="tp-row"><b>'+o+'</b><span class="tp-d" data-d="'+i+'"></span>'+(i<p.length-1?st('pct',i,o+' place percent'):'<span class="tp-last" data-v="pct,'+i+'"></span>')+'</div>';};
+  const old=ov.firstElementChild,top=old?old.scrollTop:0;
+  ov.innerHTML='<div class="grp-sheet-inner su-sh"><div class="grp-sheet-pill"></div><div class="grp-sheet-title">Low team pot</div><div class="su-card tp-card">'
+    +_gsRow('Each player puts in','Blank for no bet',st('amt',0,'dollars a player'))
+    +_gsRow('Places paid',T+' teams playing',st('n',0,'places paid'))
+    +p.map(function(_,i){return row(i);}).join('')+'<div class="tp-row tp-pot"><b>Pot</b><span data-d="pot"></span></div></div>'
+    +'<div class="pm-note">'+(p.length>1?'Change a place and the ones below it adjust, so it always adds up to 100%. ':'')+'Tied teams share the places they cover.</div>'
+    +'<button type="button" class="su-shdone" onclick="window._trPotClose()">Done</button></div>';
+  ov.firstElementChild.scrollTop=top;_trPotPaint();
+}
+function _trPotPaint(){
+  const ov=document.getElementById('trPotSheet');if(!ov)return;
+  const r=+ov.dataset.ri,ed=_trPotEd(r),n=_trGet(r).n,T=Math.floor(WK.players.length/n),P=_trPotGet(r),p=_trPotPct(P.pct,T),pot=Math.round(P.amt*100)*n*T;
+  const put=function(k,v){const e=ov.querySelector('[data-v="'+k+'"]');if(e){if(e.tagName==='INPUT')e.value=v;else e.textContent=v;}};
+  const dis=function(k,lo,hi){[[-1,lo],[1,hi]].forEach(function(x){const e=ov.querySelector('[data-b="'+k+','+x[0]+'"]');if(e)e.disabled=!ed||x[1];});};
+  put('amt,0',P.amt?_cupM(P.amt):'');dis('amt,0',!P.amt,false);put('n,0',p.length);dis('n,0',p.length<=1,p.length>=T);
+  const pl=p.map(function(v){return Math.floor(pot*v/100);});if(pl.length)pl[0]+=pot-pl.reduce(function(a,b){return a+b;},0);
+  p.forEach(function(v,i){
+    put('pct,'+i,v+'%');const R=_trPctRange(p,i);dis('pct,'+i,v<=R[0],v>=R[1]);
+    const d=ov.querySelector('[data-d="'+i+'"]');if(d)d.textContent=pot?_cupM(pl[i]/100)+' · '+_cupM(Math.floor(pl[i]/n)/100)+' each':'';
+  });
+  ov.querySelector('[data-d="pot"]').textContent=pot?_cupM(pot/100)+' · 100%':'No bet';
+}
+function _trPotSave(r,P){WK.rounds[r].scr.pot={amt:P.amt,pct:P.pct};_cupDirty();}
+function _trPotPut(k,i,v){
+  const ov=document.getElementById('trPotSheet');if(!ov)return;const r=+ov.dataset.ri;if(!_trScr(r)||!_trPotEd(r))return;
+  const T=Math.floor(WK.players.length/_trGet(r).n),P=_trPotGet(r);P.pct=_trPotPct(P.pct,T);
+  if(k==='amt'){P.amt=Math.max(0,Math.round(v*100)/100);_trPotSave(r,P);_trPotPaint();return;}
+  if(k==='n'){
+    v=Math.max(1,Math.min(T,v));if(v===P.pct.length)return;
+    // Back to a number of places already set in this sheet: what was set comes back with it.
+    window._trPotSeen[P.pct.length]=P.pct;P.pct=(window._trPotSeen[v]||_trSplit(v)).slice();window._trPotBase=null;
+    _trPotSave(r,P);_trPotDraw();return;
+  }
+  // The places below are worked out from how they stood when this place was first touched, so + then - comes back to it.
+  let B=window._trPotBase;if(!B||B.i!==i)B=window._trPotBase={i:i,p:P.pct.slice()};
+  P.pct=v===B.p[i]?B.p.slice():_trPctSet(B.p,i,v);_trPotSave(r,P);_trPotPaint();
+}
+window._trPotStep=function(k,i,d){
+  const ov=document.getElementById('trPotSheet');if(!ov)return;const r=+ov.dataset.ri;if(!_trScr(r))return;
+  const P=_trPotGet(r),p=_trPotPct(P.pct,Math.floor(WK.players.length/_trGet(r).n));
+  _trPotPut(k,i,k==='amt'?P.amt+5*d:k==='n'?p.length+d:p[i]+d);
+};
+window._trPotType=function(k,i,t){
+  const v=parseFloat(String(t).replace(/[^0-9.]/g,''));
+  if(k==='amt')_trPotPut(k,i,isFinite(v)?v:0);else if(isFinite(v))_trPotPut(k,i,Math.round(v));else _trPotPaint();
+};
 // v125.58: the scramble round's Team scores: every whole team in the field by gross to par, with its holes played.
 // This foursome's teams are bold; teams that have not started sit at the bottom.
 function renderTrBox(){
@@ -15028,9 +15174,10 @@ function renderTrBox(){
   const S=rows.filter(function(x){return x.th>0;}).sort(function(a,b){return a.tp-b.tp;}),Z=rows.filter(function(x){return !x.th;});
   if(!S.length){w.innerHTML='';return;}   // before the first score the format line says it
   const tp=function(v){return v===0?'E':v>0?'+'+v:'\u2212'+(-v);};
-  const row=function(x,pos){return '<div class="tr-row'+(x.mine?' mine':'')+'"><span class="tr-pos">'+pos+'</span> <span class="tr-nm">'+_gtEsc(_trTeamName(x.t))+'</span> <span class="tr-th">'+(!x.th?'':x.th>=n?'F':x.th)+'</span> <span class="tr-tp">'+(x.th?tp(x.tp):'\u2013')+'</span></div>';};
+  const TP=_trPotCalc(r),pd=function(x){const w=TP&&TP.done?TP.rows.find(function(y){return y.t[0]===x.t[0];}):null;return w&&w.c?'<span class="tr-mn money-pos">'+_cupM(w.each[w.each.length-1]/100)+'</span> ':'';};
+  const row=function(x,pos){return '<div class="tr-row'+(x.mine?' mine':'')+'"><span class="tr-pos">'+pos+'</span> <span class="tr-nm">'+_gtEsc(_trTeamName(x.t))+'</span> '+pd(x)+'<span class="tr-th">'+(!x.th?'':x.th>=n?'F':x.th)+'</span> <span class="tr-tp">'+(x.th?tp(x.tp):'\u2013')+'</span></div>';};
   const L=_trGet(r);
-  w.innerHTML='<div class="calc-box tr-box">'+gameBoxHeaderWithFmt((L.fmt==='as'?'Alt shot':'Scramble')+' · Team scores','Gross · all foursomes',true)
+  w.innerHTML='<div class="calc-box tr-box">'+gameBoxHeaderWithFmt((L.fmt==='as'?'Alt shot':'Scramble')+' · Team scores',TP?'Gross · '+_cupM(TP.pot/100)+' pot, '+_trPotWord(_trPotGet(r),TP.teams)+(TP.done?(TP.need<n?' · on '+TP.need+' holes':'')+' · $ each player':''):'Gross · all foursomes',true)
     +S.map(function(x){const lower=S.filter(function(y){return y.tp<x.tp;}).length,tie=S.filter(function(y){return y.tp===x.tp;}).length>1;return row(x,(tie?'T':'')+(lower+1));}).join('')
     +Z.map(function(x){return row(x,'');}).join('')+'</div>';
 }
@@ -15056,7 +15203,7 @@ function renderFmtLine(){
   const tag=act?'button type="button" onclick="'+act+'"':'div';
   w.innerHTML='<div class="su-card fl-card"><'+tag+' class="su-rdb"><span class="su-rt"><b>'+_gtEsc(t)+'</b><small>'+sub+'</small></span>'+tail+'</'+(act?'button':'div')+'></div>';
 }
-function _trPut(r,L){WK.rounds[r].scr={fmt:L.fmt,n:L.n,m:L.m};_trApply(r);_cupDirty();}
+function _trPut(r,L){WK.rounds[r].scr=_trKeepPot(r,{fmt:L.fmt,n:L.n,m:L.m});_trApply(r);_cupDirty();}
 // The teams run the round: each card's whole teams are a foursome, a 2-man card's two teams its Match Play sides.
 // Anyone not on a whole team goes into foursomes of four after them. With no whole team, the foursomes stay.
 function _trApply(r){
@@ -15096,7 +15243,7 @@ window._trSetPlay=function(ri,k,v){
   }
   if(k==='size'&&rd.scr){
     const n=v==='4'||v===4?4:2,L=_trGet(ri);if(n===L.n)return false;
-    const go=function(){rd.scr={fmt:L.fmt,n:n,m:[]};_cupDirty();if(document.getElementById('suRdSheet'))window._suRdOpen(ri);};
+    const go=function(){rd.scr=_trKeepPot(ri,{fmt:L.fmt,n:n,m:[]});_cupDirty();if(document.getElementById('suRdSheet'))window._suRdOpen(ri);};
     if(_trAny(L)){_confirmSheet({icon:'ti-alert-triangle',warn:true,title:'Switch to '+n+'-man?',body:'The teams for this round are cleared.',okLabel:'Switch',onOk:go,onCancel:function(){if(document.getElementById('suRdSheet'))window._suRdOpen(ri);}});return false;}
     go();return false;
   }
@@ -15355,7 +15502,7 @@ function renderCupRoundPanel(){
   const _pr=_cupPairs(L.fmt);
   h+=_gsRow('Format','',ed?_gsSeg([['bb','Pairs'],['sg','Singles'],['off','Off']],_pr?'bb':L.fmt,'window._cupLuFmt(VAL)',false):'<span class="su-fixed">'+(_pr?'Pairs':_cupFmtName(L.fmt))+'</span>',true);
   h+=_gsRow('Pairs play','How each pair plays its ball',ed?_gsSeg([['bb','Best ball'],['sc','Scramble'],['as','Alt shot']],_pr?L.fmt:'bb','window._cupLuPp(VAL)',false):'<span class="su-fixed">'+(_pr?_cupFmtName(L.fmt):'')+'</span>',true,!_pr,'Pairs only');
-  h+='</div><div class="pm-note lu-note">'+(L.fmt==='off'?'This round is not part of the cup.':!n?'Put players on both teams first.':n+' match'+(n===1?'':'es')+', 1 point each. '+(L.fmt==='sc'||L.fmt==='as'?'One ball a pair, gross. ':'')+(L.fmt==='sg'?'Two matches to a foursome.':'Each match is its own foursome.')+' The lineup sets this round\'s foursomes and Match Play.')+'</div>';
+  h+='</div><div class="pm-note lu-note">'+(L.fmt==='off'?'This round is not part of the cup.':!n?'Put players on both teams first.':n+' match'+(n===1?'':'es')+', 1 point each. '+(L.fmt==='sc'||L.fmt==='as'?'One ball a pair, gross, with no side games. ':'')+(L.fmt==='sg'?'Two matches to a foursome.':'Each match is its own foursome.')+' The lineup sets this round\'s foursomes and Match Play.')+'</div>';
   if(!n){el.innerHTML=h;return;}
   h+='<div class="pm-hd hw-grp"><div class="sec-hd gs-sec">Lineup</div>'+(ed?'<span class="cup-seg"><button type="button" onclick="window._cupLuFill()">Fill by handicap</button><button type="button"'+(_cupLuAny(L)?'':' disabled')+' onclick="window._cupLuClear()">Clear</button></span>':'')+'</div>';
   const slot=function(mi,sd,k){const pid=L.m[mi][sd][k],p=pid!=null?_cupPl(pid):null;const on=ed?' onclick="window._cupLuPick('+mi+','+sd+','+k+')"':'';
@@ -17219,10 +17366,10 @@ const GAME_DEFS=[
   // gives it grindersOn with no special case.
   {id:'grinders',label:'Grinders',onField:'grindersOn',tripLevel:false,team:false}
 ];
-function _gsIsOn(def,r){return def.tripLevel?!!WK[def.onField]:_noGames(r)?false:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
+function _gsIsOn(def,r){return def.tripLevel?!!WK[def.onField]:_noGames(r,def.id)?false:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
 function _gsSetOn(def,r,on,lane){
   lane=(lane===undefined)?_gsLane():lane;
-  if(on&&!def.tripLevel&&_noGames(r))return;
+  if(on&&!def.tripLevel&&_noGames(r,def.id))return;
   if(def.tripLevel){WK[def.onField]=on;}
   else if(lane==='both'){WK.rounds[r][def.onField]=on;}
   else{const fs=_gsEnsureFs(r);fs[lane][def.onField]=on;if(on)WK.rounds[r].independentGames=true;}
@@ -18195,7 +18342,7 @@ function _gsLaneLabelHtml(r){
 }
 function _gsEnsureFs(r){const rd=WK.rounds[r];const nf=flightsForRound(r).length;if(!Array.isArray(rd.fsGames))rd.fsGames=[];while(rd.fsGames.length<nf)rd.fsGames.push({});for(let i=0;i<rd.fsGames.length;i++){if(!rd.fsGames[i]||typeof rd.fsGames[i]!=='object')rd.fsGames[i]={};}return rd.fsGames;}
 function _gsIsShared(def,r){return def.tripLevel?!!WK[def.onField]:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
-function _gsLaneOn(def,r,lane){if(lane==='both')return _gsIsOn(def,r);if(def.tripLevel)return !!WK[def.onField];if(_noGames(r))return false;const rd=WK.rounds[r];if(rd&&rd[def.onField]===true)return true;const fs=rd&&Array.isArray(rd.fsGames)?rd.fsGames[lane]:null;return !!(fs&&fs[def.onField]===true);}
+function _gsLaneOn(def,r,lane){if(lane==='both')return _gsIsOn(def,r);if(def.tripLevel)return !!WK[def.onField];if(_noGames(r,def.id))return false;const rd=WK.rounds[r];if(rd&&rd[def.onField]===true)return true;const fs=rd&&Array.isArray(rd.fsGames)?rd.fsGames[lane]:null;return !!(fs&&fs[def.onField]===true);}
 window.switchGamesLane=function(lane){STATE.gamesLane=lane;STATE.fbCard=null;renderGamesTab();};
 function _gsShowBothModal(){const m=document.getElementById('gsBothModal');if(m)m.classList.add('visible');}
 window._gsCloseBothModal=function(){const m=document.getElementById('gsBothModal');if(m)m.classList.remove('visible');};
@@ -18211,7 +18358,7 @@ window._gsOpenAddPicker=function(){
   // v124.9: the lane caption went; the sheet says where the game will go, the one moment it matters.
   const _apHd=document.getElementById('gsAddPickerHd');
   if(_apHd)_apHd.textContent=isMultiFlight(r)?(_laneAP==='both'?'Add to all foursomes':'Add to Foursome '+(_laneAP+1)):'Add Game';
-  const inactive=GAME_DEFS.filter(def=>{if(_laneAP!=='both'&&def.tripLevel)return false;return !_gsLaneOn(def,r,_laneAP);});
+  const inactive=GAME_DEFS.filter(def=>{if((_laneAP!=='both'&&def.tripLevel)||_noGames(r,def.id))return false;return !_gsLaneOn(def,r,_laneAP);});
   const list=document.getElementById('gsAddPickerList');
   if(inactive.length===0){
     list.innerHTML='<div style="text-align:center;color:var(--color-text-secondary);padding:1rem 0;font-size:13px">All games are already active for this round.</div>';
@@ -18251,7 +18398,7 @@ window._gsAddGame=function(gameId){
   if(!canEditTrip())return;
   const r=STATE.gamesViewRound!==undefined?STATE.gamesViewRound:STATE.currentRound;
   const def=GAME_DEFS.find(d=>d.id===gameId);
-  if(!def||_noGames(r))return;
+  if(!def||_noGames(r,def.id))return;
   const _lane=_gsLane();
   // Not a duplicate of the picker's grey-out: that only styles a row, and this
   // function is reachable directly from a row rendered before the roster changed.
@@ -19245,13 +19392,15 @@ function renderGamesTab(){
   const _laneBar=document.getElementById('gamesLaneBar');
   if(_laneBar){if(_mf){const _fl=flightsForRound(r);let _lh='<div class="gf-filter">';_fl.forEach((_,fi)=>{_lh+='<button class="'+(_gsLane()===fi?'on':'')+'" onclick="switchGamesLane('+fi+')">'+(_fl.length>3?'F':'Foursome ')+(fi+1)+'</button>';});_lh+='<button class="'+(_gsLane()==='both'?'on':'')+'" onclick="switchGamesLane(\'both\')">All</button></div>';_laneBar.innerHTML=_lh;}else{_laneBar.innerHTML='';if(_gsLane()!=='both')STATE.gamesLane='both';}}
   const _curLane=_mf?_gsLane():'both';
-  const activeGames=GAME_DEFS.filter(def=>_gsLaneOn(def,r,_curLane));
+  const activeGames=GAME_DEFS.filter(def=>!_noGames(r,def.id)&&_gsLaneOn(def,r,_curLane));
+  // v125.65: a cup Scramble or Alt shot round offers Add only while its own match is off.
+  const _canAdd=canEditTrip()&&GAME_DEFS.some(def=>!_noGames(r,def.id)&&(def.id!=='mp'||!_noGames(r,'skins')||!_gsLaneOn(def,r,_curLane)));
   const gameSel=document.getElementById('gamesGameSel');
   _cupStrip(gameSel);
   if(activeGames.length===0){
     // v125.13: a round with no games still shows its payouts.
-    if(typeof _cupPayFor==='function'&&WK.cup&&WK.cup.on&&_cupPayFor(r).length){if(!_cupPayByKey(r,STATE.gamesViewGame))STATE.gamesViewGame=_cupPayKey(_cupPayFor(r)[0]);gameSel.innerHTML=_cupPayPills(r)+(canEditTrip()?'<button class="game-pill add-pill" onclick="window._gsOpenAddPicker()">+ Add Game</button>':'');renderGamesContent();return;}
-    gameSel.innerHTML=canEditTrip()?'<button class="game-pill add-pill" onclick="window._gsOpenAddPicker()">+ Add Game</button>':'';
+    if(typeof _cupPayFor==='function'&&WK.cup&&WK.cup.on&&_cupPayFor(r).length){if(!_cupPayByKey(r,STATE.gamesViewGame))STATE.gamesViewGame=_cupPayKey(_cupPayFor(r)[0]);gameSel.innerHTML=_cupPayPills(r)+(_canAdd?'<button class="game-pill add-pill" onclick="window._gsOpenAddPicker()">+ Add Game</button>':'');renderGamesContent();return;}
+    gameSel.innerHTML=_canAdd?'<button class="game-pill add-pill" onclick="window._gsOpenAddPicker()">+ Add Game</button>':'';
     // "No games yet for this round" is false whenever another lane HAS games: F1 could be playing
     // Wolf and F2 Skins, and the shared lane would still say the round had none. Say what is true,
     // and say where the games actually are.
@@ -19279,7 +19428,7 @@ function renderGamesTab(){
   if(!STATE.gamesViewGame||!activeGames.find(g=>g.id===STATE.gamesViewGame)){
     if(!(typeof _cupPayByKey==='function'&&_cupPayByKey(r,STATE.gamesViewGame)))STATE.gamesViewGame=activeGames[0].id;
   }
-  gameSel.innerHTML=activeGames.map(def=>`<button class="game-pill${def.id===STATE.gamesViewGame?' active':''}" onclick="switchGamesGame('${def.id}')">${def.label}${(def.id==='mp'&&_cupLive()&&_cupCountsMp()&&inStandingsRound(r))?' <span class="cup-tag">Cup</span>':''}${(_curLane!=='both'&&_gsIsShared(def,r))?' <span class=\"gp-all\">ALL</span>':''}</button>`).join('')+(typeof _cupPayPills==='function'&&WK.cup&&WK.cup.on?_cupPayPills(r):'')+(canEditTrip()?'<button class="game-pill add-pill" onclick="window._gsOpenAddPicker()">+ Add</button>':'');
+  gameSel.innerHTML=activeGames.map(def=>`<button class="game-pill${def.id===STATE.gamesViewGame?' active':''}" onclick="switchGamesGame('${def.id}')">${def.label}${(def.id==='mp'&&_cupLive()&&_cupCountsMp()&&inStandingsRound(r))?' <span class="cup-tag">Cup</span>':''}${(_curLane!=='both'&&_gsIsShared(def,r))?' <span class=\"gp-all\">ALL</span>':''}</button>`).join('')+(typeof _cupPayPills==='function'&&WK.cup&&WK.cup.on?_cupPayPills(r):'')+(_canAdd?'<button class="game-pill add-pill" onclick="window._gsOpenAddPicker()">+ Add</button>':'');
   renderGamesContent();
   if(typeof _gsStripSync==='function')_gsStripSync();
 }
@@ -19924,6 +20073,7 @@ function settleRound(r){
     }
     });
   }
+  {const _tp=typeof _trPotCalc==='function'?_trPotCalc(r):null;if(_tp)_tp.net.forEach((v,i)=>{snapNet[i]+=v;});}
   if(gameOn('snake',r)){calcSnakeNetAllFlights(r).forEach((v,i)=>{snapNet[i]+=v;});}
   if(gameOn('fourball',r)){calcRoundFourBall(r).forEach((v,i)=>{snapNet[i]+=v;});}
   if(gameOn('grinders',r)){calcRoundGrinders(r).forEach((v,i)=>{snapNet[i]+=v;});}
@@ -20157,6 +20307,7 @@ function renderMoney(){
     wolfNetR.forEach((v,i)=>roundNet[i]+=v);
     if(gameOn('fourball',r))calcRoundFourBall(r).forEach((v,i)=>roundNet[i]+=v);
     if(gameOn('grinders',r))calcRoundGrinders(r).forEach((v,i)=>roundNet[i]+=v);
+    const _tp=typeof _trPotCalc==='function'?_trPotCalc(r):null;if(_tp)_tp.net.forEach((v,i)=>roundNet[i]+=v);
     if(gameOn('nines',r))calcNinesNetAllFlights(r).forEach((v,i)=>roundNet[i]+=v);
     if(gameOn('hammer',r)){flightsForRound(r).forEach((_hfpR,fi)=>{if(_fsOff('hammer',r,fi))return;getSegments(hammerSegsForRound(r,fi),roundHoleCount(r)).forEach((_,si)=>{const res=calcHammerSegResult(r,si,fi);if(!res)return;const tm=STATE.hammerTeams?.[r]?.[fi]?.[si];if(!tm)return;const payout=roundValFs('hammerPayout',r,fi,WK.hammerPayout||'perplayer');const sv=payout==='perteam'?0.5:1;const nv=(res.netA-res.netB)*sv;tm[0].forEach(pi=>{roundNet[pi]+=nv;});tm[1].forEach(pi=>{roundNet[pi]-=nv;});});});}
 
@@ -20201,6 +20352,7 @@ function renderMoney(){
       _gd.forEach(d=>{b+=`<button type="button" class="mn-tile" onclick="_mnGameSheet(${r},'${d.id}')"><span class="mn-tm"><span class="mn-tn">${d.label}</span><span class="mn-ts">${_stake(d.id,r)}</span></span><span class="mn-chev">›</span></button>`;});
       b+=`</div>`;
     }
+    if(_tp)b+=`<div class="mn-lbl">Low team pot</div><div class="mn-note">${_trPotLine(r)} · ${_cupM(_tp.pot/100)} pot</div>`;
     if(complete)b+=`<div class="mn-band">${settled?'Settled':'Settles with '+(_one?'the round':'the trip')}</div>`;
     if(_cupMn&&roundNet.every(v=>Math.abs(v)<0.005)&&_gd.every(d=>d.id==='mp'&&typeof _cupOwns==='function'&&_cupOwns(r)))return;
     _rdsN++;
@@ -21442,7 +21594,7 @@ function _settleNums(){
   const _awardNote=potAwardNote(_award);
 
   // Build audit per player
-  const auditGolf=WK.players.map(()=>({pot:0,mp:[],vegas:[],skins:[],razzle:[],wolf:[],hammer:[],fourball:[],grinders:[],settled:[],twos:0,cup:[],total:0}));
+  const auditGolf=WK.players.map(()=>({pot:0,mp:[],vegas:[],skins:[],razzle:[],wolf:[],hammer:[],fourball:[],grinders:[],tpot:[],settled:[],twos:0,cup:[],total:0}));
   const _psA=potSnap();
   if(allDone&&!WK.isQuickRound){potRankData.forEach((d)=>{auditGolf[d.pi].pot=_psA?_psA.snapNet[d.pi]:_award.amts[d.pi];});}
   WK.rounds.forEach((_,r)=>{
@@ -21453,6 +21605,9 @@ function _settleNums(){
       WK.players.forEach((_,pi)=>{auditGolf[pi].settled.push({r,label:roundLabel(r),val:snapNet_r[pi]});});
       return;
     }
+    // v125.65: a trip scramble's Low team pot.
+    const _tp=typeof _trPotCalc==='function'?_trPotCalc(r):null;
+    if(_tp&&_tp.done)_tp.rows.forEach(function(x){x.t.forEach(function(pi){auditGolf[pi].tpot.push({r,label:roundLabel(r),val:_tp.net[pi],desc:(x.tie?'T'+x.pos:x.pos+_ordSuffix(x.pos))+' of '+_tp.teams});});});
     const mpR=gameOn('mp',r)?calcRoundMP(r):{gameResults:[],net:[]};
     if(gameOn('razzle',r)){flightsForRound(r).forEach((_afp,_afi)=>{calcRazzle(r,_afi).forEach(m=>{if(!m.winner)return;const winTeam=m.winner==='a'?m.tA:m.tB,loseTeam=m.winner==='a'?m.tB:m.tA;const bonusBits=[];if(m.sweep)bonusBits.push('sweep');if(m.fiveHole)bonusBits.push('5-hole');if(m.birdieCount>0)bonusBits.push(m.birdieCount+(m.birdieCount>1?' birdies':' birdie'));const bonusSuffix=bonusBits.length?' · '+bonusBits.join(', '):'';winTeam.forEach(pi=>{auditGolf[pi].razzle.push({r,label:roundLabel(r)+' Match '+(m.mi+1),val:m.sv,desc:'Won'+bonusSuffix});});loseTeam.forEach(pi=>{auditGolf[pi].razzle.push({r,label:roundLabel(r)+' Match '+(m.mi+1),val:-m.sv,desc:'Lost'+bonusSuffix});});});});}
     mpR.gameResults.forEach(({seg,si,tA,tB,pA,pB,winner,mi,fi})=>{
@@ -21557,7 +21712,7 @@ function _settleNums(){
       calcNinesNetAllFlights(r).forEach((v,i)=>{ninesNet[i]+=v;});
     });
   }
-  auditGolf.forEach((a,i)=>{a.total=a.pot+a.mp.reduce((s,x)=>s+x.val,0)+a.vegas.reduce((s,x)=>s+x.val,0)+a.skins.reduce((s,x)=>s+x.val,0)+a.razzle.reduce((s,x)=>s+x.val,0)+a.wolf.reduce((s,x)=>s+x.val,0)+a.hammer.reduce((s,x)=>s+x.val,0)+a.fourball.reduce((s,x)=>s+x.val,0)+a.grinders.reduce((s,x)=>s+x.val,0)+a.settled.reduce((s,x)=>s+x.val,0)+a.twos+snakeNet[i]+ninesNet[i];});
+  auditGolf.forEach((a,i)=>{a.total=a.pot+a.mp.reduce((s,x)=>s+x.val,0)+a.vegas.reduce((s,x)=>s+x.val,0)+a.skins.reduce((s,x)=>s+x.val,0)+a.razzle.reduce((s,x)=>s+x.val,0)+a.wolf.reduce((s,x)=>s+x.val,0)+a.hammer.reduce((s,x)=>s+x.val,0)+a.fourball.reduce((s,x)=>s+x.val,0)+a.grinders.reduce((s,x)=>s+x.val,0)+a.tpot.reduce((s,x)=>s+x.val,0)+a.settled.reduce((s,x)=>s+x.val,0)+a.twos+snakeNet[i]+ninesNet[i];});
   // v125.10: the cup's payouts, entry and aces.
   if(typeof _cupMoney==='function'){const _cm=_cupMoney();auditGolf.forEach((a,i)=>{a.cup=_cm.rows[i];a.total+=_cm.tot[i];});}
 
@@ -21643,6 +21798,7 @@ function renderSettle(){
       if(sum===null)sum=rows.reduce((t,x)=>t+x.v,0);
       gt.push({l,v:sum,rows});
     });
+    if(a.tpot&&a.tpot.length)gt.push({l:'Low team pot',v:a.tpot.reduce((t,x)=>t+x.val,0),rows:a.tpot.map(x=>({l:_gtEsc(x.label),d:_gtEsc(x.desc),v:x.val}))});
     const set=a.settled.map(x=>({l:x.label,d:'settled',v:x.val}));
     if(gameOn('twos',0)){
       if(S.includes('twos'))set.push({l:"Two's Club",d:'settled',v:a.twos});
