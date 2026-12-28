@@ -2795,7 +2795,7 @@ function _s2CanSelfHeal(r){if(!_pencilActive())return true;var rr=r!=null?r:STAT
 function _amGroupAdmin(g){if(_simMember)return false;return !!(g&&g.role==='admin');}
 function canEditTrip(){if(!WK)return true;if(_simMember)return false;if(_simRunner)return true;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;if(_uid&&WK._tripAdmins&&WK._tripAdmins.indexOf(_uid)>=0)return true;if(!WK._groupId)return true;return false;}
 function canManageRunners(){if(_simMember||_simRunner)return false;if(!WK)return false;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;return false;}
-const APP_VERSION='v125.67';
+const APP_VERSION='v125.68';
 // Every fetch that populates _groupCache[gid]._members names THIS. Two column sets
 // feeding one cache meant the cached row shape depended on which fetch fired last;
 // one field was absent on the ordinary home-screen path and the member sheet blanked it.
@@ -3460,6 +3460,8 @@ async function s2WriteActive(){
         staged_courses:(WK.stagedCourses||[]).map(n=>({name:n,defaultTee:(WK.stagedCourseTees||{})[n]||null}))||null,
         // v124.91: only a trip with a cup sends the column, so the rest save unchanged even before it exists.
         ...(WK.cup?{cup:WK.cup}:{}),
+        // v125.68: Aces, sent only by a trip that has it.
+        ...((WK.acesOn||WK.acesAmt!=null||WK.acesTwos===false)?{aces:{on:!!WK.acesOn,amt:_acesAmt(),twos:WK.acesTwos!==false}}:{}),
         rounds_data:WK.rounds.map((rd,ri)=>({
           ...(rd.rid&&{rid:rd.rid}),
           courseName:rd.courseName,
@@ -3883,6 +3885,7 @@ async function s2ReadTrip(tripId){
     newWK.stagedCourseTees={};
     _sc.forEach(x=>{if(x&&typeof x==='object'&&x.name&&x.defaultTee)newWK.stagedCourseTees[x.name]=x.defaultTee;});
     newWK.cup=(t.cup&&typeof t.cup==='object')?t.cup:null;
+    if(t.aces&&typeof t.aces==='object'){newWK.acesOn=!!t.aces.on;newWK.acesAmt=t.aces.amt!=null?+t.aces.amt:20;newWK.acesTwos=t.aces.twos!==false;}
 
     // Re-resolve each round's course from its defaultTee against CATALOG.
     // This corrects slope/rating/holes when a non-default tee was selected —
@@ -5355,7 +5358,7 @@ function _gsNetSubText(html){
 }
 function gameNetNote(gid,r,fi){
   if(!WK||!WK.rounds||!WK.rounds[r])return null;
-  if(gid==='snake'||gid==='twos'||gid==='grinders')return null;
+  if(gid==='snake'||gid==='twos'||gid==='aces'||gid==='grinders')return null;
   // v125.56: a gross round has no strokes to explain.
   if(typeof _rdGross==='function'&&_rdGross(r))return{html:'This round plays <b>gross</b>, no strokes.',warn:false,change:false};
   const netting=!!(STATE.netOffFlightLow||STATE.netOffLow);
@@ -9218,6 +9221,7 @@ function gameOn(game,r){
   if(!WK||!WK.rounds||!WK.rounds[r])return false;
   const rd=WK.rounds[r];
   if(game==='twos')return!!WK.twosOn;
+  if(game==='aces')return _acesLive();
   if(_noGames(r,game))return false;
   const _k=gameFlagKey(game);
   if(rd[_k]===true)return true;
@@ -9230,10 +9234,11 @@ function gameOn(game,r){
 function gameOnAny(game){
   if(!WK||!WK.rounds)return false;
   if(game==='twos')return!!WK.twosOn;
+  if(game==='aces')return _acesLive();
   return WK.rounds.some((_,r)=>gameOn(game,r));
 }
 function roundVal(key,r,tripDefault){return WK.rounds[r]?.[key]??tripDefault;}
-function gameOnFs(game,r,fi){if(!WK||!WK.rounds||!WK.rounds[r])return false;const rd=WK.rounds[r];if(game!=='twos'&&_noGames(r,game))return false;if(!rd.independentGames||fi==null||game==='twos')return gameOn(game,r);const _k=gameFlagKey(game);const _fg=rd.fsGames;const _f=Array.isArray(_fg)?_fg[fi]:null;if(_f&&_f[_k]===true)return true;return rd[_k]===true;}
+function gameOnFs(game,r,fi){if(!WK||!WK.rounds||!WK.rounds[r])return false;const rd=WK.rounds[r];if(game!=='twos'&&game!=='aces'&&_noGames(r,game))return false;if(!rd.independentGames||fi==null||game==='twos'||game==='aces')return gameOn(game,r);const _k=gameFlagKey(game);const _fg=rd.fsGames;const _f=Array.isArray(_fg)?_fg[fi]:null;if(_f&&_f[_k]===true)return true;return rd[_k]===true;}
 // The four answers to "what happens when a match reaches five holes". One key, so
 // there is no illegal combination for a read site to reconcile. Order is the order
 // the selector shows them in; the third column is the line under the selector.
@@ -9865,16 +9870,42 @@ function _aceAsk(r,h,team){
   });
 }
 function _aceAskOpen(){const a=_allAces().find(function(x){return x.team&&x.pi==null;});if(a)_aceAsk(a.r,a.h,a.team);}
+// v125.68: Aces, its own switch. No pot: each hole in one, every other player pays the one who hit it. A Team Cup
+// pays its own ace and albatross bonus (Settings), so Aces stands down there.
+function _acesLive(){return !!(WK&&WK.acesOn)&&!(WK.cup&&WK.cup.on);}
+function _acesAmt(){return WK.acesAmt!=null?+WK.acesAmt:20;}
+// The 1s the Two's Club pot pays on. With Aces on and set to leave the pot alone, there are none.
+function _twosAces(){return _acesLive()&&WK.acesTwos===false?[]:_allAces();}
+// A trip scramble has no side games of its own, but the two hole in one games run there, as the trip's.
+function _gsNoGame(r,id){return _noGames(r,id)&&!((id==='twos'||id==='aces')&&typeof _trScr==='function'&&!!_trScr(r));}
+function acesAward(){
+  const n=WK.players.length,amts=Array(n).fill(0),made=WK.players.map(function(){return [];});let total=0,open=0;
+  if(_acesLive()){const v=_acesAmt();_allAces().forEach(function(a){
+    if(a.pi==null){open++;return;}
+    total++;made[a.pi].push(roundLabel(a.r)+' H'+(a.h+1));
+    for(let i=0;i<n;i++)amts[i]+=i===a.pi?v*(n-1):-v;
+  });}
+  return{amts:amts,total:total,open:open,made:made};
+}
+// Stale only when what it paid on changes: the 1s, whose they are, the amount or the field.
+function _acesHash(){return JSON.stringify([WK.players.length,_acesAmt(),_allAces().map(function(a){return[a.r,a.h,a.pi];})]);}
+// What was ACTUALLY paid when Aces was settled. Null if not settled.
+function acesSnap(){const d=STATE.roundSettleData&&STATE.roundSettleData.aces;return d&&Array.isArray(d.snapNet)?d:null;}
+function acesSettleStale(){const d=acesSnap();return !!d&&d.scoreHash!==_acesHash();}
 // The shares of the Two's Club pot. Every gross 2 is one, but a hole in one takes the whole pot from the 2s. A team's 1
 // nobody has claimed (open) holds the pot: no share count is right until we know whose it is.
 function twosShares(){
-  const aces=_allAces();
+  const aces=_twosAces();
   if(!aces.length){const c=calcTwos();return{c:c,tot:c.reduce((a,b)=>a+b,0),ace:false,open:0};}
   const c=WK.players.map(()=>0);let open=0;
   aces.forEach(function(a){if(a.pi==null)open++;else c[a.pi]++;});
   return{c:c,tot:aces.length,ace:true,open:open};
 }
-function _twosHash(){const a=WK.rounds.map(rd=>rd.aces||null);return a.some(Boolean)?_potScoreHash()+JSON.stringify(a):_potScoreHash();}
+function _twosHash(){
+  // Aces set to leave the pot alone: who made a 1 has no say in it.
+  if(_acesLive()&&WK.acesTwos===false&&_allAces().length)return _potScoreHash()+'|no1';
+  const a=WK.rounds.map(rd=>rd.aces||null);return a.some(Boolean)?_potScoreHash()+JSON.stringify(a):_potScoreHash();
+}
 // The twos payout, in ONE place. It was computed independently in renderMoney and in the
 // settle audit. Same arithmetic both times, which is luck, not design.
 function twosAward(){
@@ -9917,7 +9948,7 @@ function calcTwos(){return WK.players.map((_,pi)=>{let c=0;WK.rounds.forEach((_,
 // not pay must not be listed as one it did, and one it DID pay must not be missing. Lost its
 // standings gate in v120.34 alongside calcTwos; the two must move together or the list and
 // the money disagree.
-function calcTwosDetail(){return WK.players.map((_,pi)=>{const hits=[];WK.rounds.forEach((_,r)=>{if(_noGames(r,'twos'))return;const _off_td=holeOffset(r),_n_td=roundHoleCount(r),_fi_td=_fsOfPlayer(r,pi);for(let h=_off_td;h<_off_td+_n_td;h++){if(_mpHoleDead(r,_fi_td,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)hits.push(roundLabel(r)+' H'+(h+1));}});const A=_allAces();return A.length?A.filter(a=>a.pi===pi).map(a=>roundLabel(a.r)+' H'+(a.h+1)):hits;});}
+function calcTwosDetail(){return WK.players.map((_,pi)=>{const hits=[];WK.rounds.forEach((_,r)=>{if(_noGames(r,'twos'))return;const _off_td=holeOffset(r),_n_td=roundHoleCount(r),_fi_td=_fsOfPlayer(r,pi);for(let h=_off_td;h<_off_td+_n_td;h++){if(_mpHoleDead(r,_fi_td,h))continue;if(STATE.scores[r][h]&&STATE.scores[r][h][pi]===2)hits.push(roundLabel(r)+' H'+(h+1));}});const A=_twosAces();return A.length?A.filter(a=>a.pi===pi).map(a=>roundLabel(a.r)+' H'+(a.h+1)):hits;});}
 function renderBanner(){document.getElementById('banner').innerHTML='';}
 function helpAccordionHtml(){
   const sections=[
@@ -9931,7 +9962,7 @@ function helpAccordionHtml(){
     {id:'htp-emergency',title:'Emergency Rounds',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">An Emergency Round bolts an unplanned round onto a trip already in progress, for when the group decides to play an extra 9 or 18. Add one from + Add round under Rounds in Settings &gt; Trip Setup.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">You choose the course, the holes (18, front 9, or back 9), whether it counts toward standings, and its games. Rounds that count are labeled Rd 5, Rd 6, and so on. Rounds that do not count are labeled E9 or E18 and act as money-only side games: they still show in scoring and money, but stay out of the leaderboard and weekend bet.</p>`},
     {id:'htp-scoring',title:'Entering Scores',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Enter gross scores hole by hole on the Scores screen; net scores calculate automatically. When your foursome's last score is in, tap <strong>Finish Round</strong>: the bar reads Round complete, your foursome's scores become final and the pencil is handed back. Tap <strong>Edit</strong> to reopen them.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">You can net every score off the low man with <strong>Net off low man</strong> in Settings &gt; Trip Setup &gt; Handicap. Heads Up match play uses its own setting instead, which can be set for the round or per foursome: by default each 1v1 nets off the lower handicap of the two players in that match, so only the higher handicap gets strokes; turn Net off match low off in the Match Play setup to have both players use their full handicap.</p>`},
     {id:'htp-shortened',title:'Rounds That End Early',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Weather, darkness, or a group that has simply had enough. When play stops before the last hole, tell the app where it stopped instead of leaving blank holes behind.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>The Money screen is where you do it.</strong> A round still waiting on scores offers <strong>Play called early? End the round here</strong>. Pick the last hole everyone finished, and on a multi-foursome round pick who stopped: each foursome ends at its own hole, so one group can quit at 11 while another plays all 18. The Scores screen offers the same thing under the hole grid, which opens by tapping the <strong>Hole 9 of 18</strong> bar.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">An ended round shows an <strong>Ended at 11</strong> chip on its Money round card. Tap the chip for <strong>Round status</strong>: where each foursome stopped, the weekend setting, and <strong>Resume round</strong> if play starts back up. Resuming loses nothing already entered. On the scorecard the holes that were never played turn grey, and scores cannot be entered on them until you resume.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>The games settle normally.</strong> Most of them simply run out of holes: a skin still carrying when play stops is never won and nobody pays for it, and a Match Play or Vegas segment that never started reads Not played. Two games have an opinion about a unit left unfinished. <strong>Match Play</strong> awards an undecided segment to whoever was ahead. <strong>Razzle Dazzle</strong> voids an unfinished final match by default, or hands it to the leader if you set <strong>Unfinished final match</strong> to Leader wins in its setup.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Standings use the shortest foursome.</strong> If one group stops at 11 and another finishes 18, the weekend leaderboard counts 11 holes for everybody, so nobody gains or loses ground on holes their group never faced. A round needs at least 9 holes to count at all. Below that it sits out the weekend tally unless you turn <strong>Count toward the weekend</strong> on from Round status.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Scores already entered past the end hole are not deleted, and every game except Razzle Dazzle keeps counting them. The end sheet warns you when it finds them. Clear them first if they were entered by mistake.</p>`},
-    {id:'htp-games',title:'Games',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">There are a thousand golf games, and a thousand variations of each. This app covers a common handful, played the way described below. If your group plays them differently, most dollar values and settings are adjustable. More games will be added over time.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Games live on the <strong>Games</strong> screen. Tap <strong>+ Add Game</strong> to switch one on, and tap a game that is already running to change its stakes or drop it. A game belongs to a round rather than to the trip, so you can play Skins on Friday and Wolf on Saturday, and adding one to a round leaves the other rounds alone. Two&#39;s Club and the weekend bet are the exceptions and run across the whole trip.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A round can be split into 1, 2, or 3 segments with rotating pairings, configurable per game, and settlement can be per player or split between teammates.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">With more than four players, the field is split into <b>foursomes</b> and each group plays its own games for its own money. Wolf, Vegas, Razzle Dazzle and Four-Ball need four players in a foursome. Match Play and Hammer also play heads-up with two. Nines needs exactly three. Skins, Snake, Grinders and Two's Club will run with any number. Two's Club and the weekend bet always span the whole trip. Grinders is always one pot across the field. Four-Ball can span the trip too, if you set its Scope to Field.</p><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Skins</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Win a hole outright (lowest net score) to claim the skin. Tied holes carry the value forward and accumulate.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Played as Team 2v2 by default, where one team must beat the other's best ball. Individual Skins is also available, with every player competing on their own.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">In Individual, every skin settles across the whole pool: each skin you win collects the per-skin value from every other player in your group, and every skin anyone else wins costs you that value. Example: at $5/skin in a foursome, a skin pays its winner $15 (three players x $5). Win 4 skins while the others win 12 between them and you break exactly even: $60 collected, $60 paid.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Razzle Dazzle</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A rotating team game. Four players split into two teams of two, with pairings rotating each match. First team to 3 points wins the match pot.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Each hole awards up to 2 points: 1 for low team combined net, 1 for low individual net across all four players.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Three bonuses: <strong>Sweep</strong> (3 points in 2 holes), <strong>5-hole bonus</strong> (match reaches hole 5 without a winner), and <strong>Birdie bonus</strong> (per birdie, net or gross). All amounts configurable.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Match Play</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Teams (default):</strong> two teams of two play hole by hole on best-ball net. The lower best-ball net wins the hole (1 point); ties are halved (0.5 each).</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Heads Up</strong> is the other Match type, chosen in Match Play's settings when a foursome has 4 players: instead of one 2v2 match, each game runs two simultaneous 1v1 matches with their own pairings and results, settling independently. 2-player rounds are always Heads Up.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>Presses</strong> are configurable and apply per match.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Vegas</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Each team combines their two net scores into a two-digit number, lower score first, so net 3 and net 5 becomes 35. The team with the lower number wins the point difference.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">A birdie or better flips the other team's digits (35 becomes 53), which can swing a hole hard. Dollar value is set per point.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Wolf</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A per-hole rotating game. One player is the Wolf each hole and either takes a partner as the others tee off or goes lone wolf against the field. Points-based, with a dollar amount set per point.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Rotation:</strong> a fixed 4-hole rotation in the tee order set in Wolf's settings, where you also choose whether the wolf hits last or first. Holes 17 and 18 use Last Place Wolf, where the player with the fewest points becomes wolf.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Partner wolf:</strong> watching drives in order, the Wolf can claim a player as a partner, but must decide before the next player tees off. Wolf plus partner against the other two. Winner by individual low net (best ball) or combined net, configurable.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Lone wolf:</strong> the Wolf passes on every drive and plays alone, 1 vs 3. Scoring configurable: wolf net vs the best net of the other three, or wolf net doubled vs the sum of the best two nets.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Blind wolf:</strong> the Wolf declares he is playing alone before any tee shots. Same as lone wolf, points multiplied (default 2x).</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>Points:</strong> partner win, 1 pt each. Lone wolf win, 3 pts to the wolf and minus 1 to each other player. Lone wolf loss, wolf loses 3 and others gain 1 each. Blind wolf multiplies those. Tied holes push.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Hammer</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A per-hole doubling game, played 2v2 with four players or heads-up 1v1 with two. At any point on a hole a side can throw the hammer to double the stakes. The other side must accept and play on at double, or concede and pay the current value right away.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A hole with no hammer is worth the base value; each accepted hammer doubles it. Maximum hammers per hole is configurable.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Two throw modes set who can throw and when. <strong>Anyone Anytime</strong> lets either side throw at any point. <strong>Alternating</strong> starts each hole open to either side; once a side throws, the right to throw passes to the other side for the rest of that hole. Every hole starts fresh.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Scoring is configurable: <strong>Best Ball</strong> (the lower net of the pair) or <strong>Combined Net</strong> (both nets added). It applies to hole winners and concede decisions alike. Heads-up simply uses each player's own net.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Halved holes (tied, no concede) either carry the full value forward or reset to base, configurable. Played in segments, with teams rotating each segment.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Four-Ball</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;font-size:12.5px;color:var(--color-text-secondary);line-height:1.6">Best ball. Everyone plays their own ball, and on each hole the team takes its <b>lowest net score</b> and throws the rest away. Low team total over the round wins the pot. Nobody has to play well every hole, they just have to not both blow up on the same one.<br><br><b>Teams.</b> 2-man or 4-man. Set them in the Games tab, or let the app pair them. Tap any player to swap two teams around.<br><br><b>The pot.</b> Every player antes. One pot for the whole field, or a separate pot inside each foursome. Pays the winner, or first and second on a configurable split. Ties split evenly, or can be broken on a back-nine countback.<br><br><b>Nothing pays until every team in the pot has finished.</b> A team that has not teed off is not leading, it is simply unplayed, and the pot sits unawarded until the last card is in.<br><br>Standings are shown to par, not as a raw net total, because a team through 3 holes and a team through 4 cannot be compared any other way.<br><br><b>Scope.</b> Foursome is the default: each group plays for its own pot, and strokes come off that group's best player, exactly like every other game. Set it to Field and all eight play for one pot, which means strokes then come off the best player in the trip. See Foursomes.<br><br><b>5-4-3.</b> An optional twist on how many balls count, available only with 4-man teams playing for a field pot. Instead of one best ball on every hole, the number that counts is set by the hole's par: <b>two</b> balls on a par 5, <b>three</b> on a par 4, <b>four</b> on a par 3. The team's hole score is the sum of that many best nets, and par for the hole becomes par times the same number, so a par 4 where three balls count is played against 12.<br><br>It changes the game completely. Best ball rewards one player catching fire; 5-4-3 rewards a team with no passengers, and the par 3s are where it is won and lost, because every single ball counts. A team a ball short on a hole has the missing ball scored as a net triple bogey rather than ignored.<br><br>The scorecard box highlights which balls counted on the current hole, so a team can see why a number is what it is. Turning it on needs 4-man teams and Field scope; narrowing either afterwards switches it back off rather than leaving a two-man team scored against a three-ball hole.</div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Snake</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A putting side game. Assign the snake each hole to whoever 3-putted. The first holder sets the starting pot, and each transfer grows it (doubles or a flat increment).</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Whoever holds the snake at the end of the round pays out, either the holder paying each other player, or the holder paying a pot that splits among the rest.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector(\'.htp-car\');var open=b.style.display===\'none\';b.style.display=open?\'block\':\'none\';if(c)c.textContent=open?\'\u25b2\':\'\u25bc\';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Nines</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Also called 5-3-1 or the nine point game. Built for a threesome, and the app will only run it with exactly three in a foursome. Nine points are contested on every hole and the most points at the end wins.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Scoring:</strong> low net takes 5, middle 3, high 1. Strokes come off the foursome low man, the same as every other foursome game.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Ties:</strong> tied players add the points for the places they occupy and split them evenly. Two tie for low, that is 5 and 3 shared, so 4 each and 1 for the high man. Two tie for high, that is 3 and 1 shared, so 5 for the low man and 2 each. All three tie, 3 apiece. Every hole still adds up to nine.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Blitz:</strong> optional, off by default. Beat both opponents by two or more on a hole and you take all nine, with nothing for the other two.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Money:</strong> you pay the point difference to each of the other two players. Set the rate per point in the Games tab.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">A hole scores nothing until all three have posted. Unplayed holes never move money.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Grinders</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A team game for people who do not have a team. Your <strong>foursome</strong> earns a grinder on a hole when <em>every</em> player in it is par or better. Not the best ball, not three of the four. Everybody.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>The pot is the whole field.</strong> Every player antes, once, into a single pot. What a grinder is worth is not the ante and is not knowable while you are playing: the pot is divided by the total number of grinders earned by <em>every</em> group in the trip, and each group then collects its own count multiplied by that figure, split evenly among its members.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">That is the point of the game. A group that grinds out six of them still gets paid less per grinder if the rest of the field also had a good day, and a group that manages two on a brutal afternoon can clean up. You are not playing the other groups hole by hole, you are betting on your foursome being steadier than they were. Nothing settles until the last card is in, because until then nobody knows the divisor.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Net by default.</strong> Par or better means <em>net</em> par or better, with strokes taken off the low man in the field, since the pot is field-wide. There is a gross toggle if you want it, but net is the default on purpose: a gross game is one the higher handicaps cannot contribute to, and this game only works if every player in the group can.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>No blood.</strong> If the entire field fails to earn a single grinder, the pot goes back. Everybody nets exactly zero and nobody quietly keeps it.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Two's Club</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Everyone puts the same amount in one pot for the whole trip. Every gross 2, on any hole in any round, earns an equal share of it: two 2s, two shares.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>A hole in one</strong> takes the whole pot from the 2s. More than one and they split it. In a scramble or alt shot the app asks who hit it, and it is that player\'s alone.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">No 2s and no hole in one, no blood.</p></div></div>`},
+    {id:'htp-games',title:'Games',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">There are a thousand golf games, and a thousand variations of each. This app covers a common handful, played the way described below. If your group plays them differently, most dollar values and settings are adjustable. More games will be added over time.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Games live on the <strong>Games</strong> screen. Tap <strong>+ Add Game</strong> to switch one on, and tap a game that is already running to change its stakes or drop it. A game belongs to a round rather than to the trip, so you can play Skins on Friday and Wolf on Saturday, and adding one to a round leaves the other rounds alone. Two&#39;s Club, Aces and the weekend bet are the exceptions and run across the whole trip.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A round can be split into 1, 2, or 3 segments with rotating pairings, configurable per game, and settlement can be per player or split between teammates.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">With more than four players, the field is split into <b>foursomes</b> and each group plays its own games for its own money. Wolf, Vegas, Razzle Dazzle and Four-Ball need four players in a foursome. Match Play and Hammer also play heads-up with two. Nines needs exactly three. Skins, Snake, Grinders, Two's Club and Aces will run with any number. Two's Club, Aces and the weekend bet always span the whole trip. Grinders is always one pot across the field. Four-Ball can span the trip too, if you set its Scope to Field.</p><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Skins</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Win a hole outright (lowest net score) to claim the skin. Tied holes carry the value forward and accumulate.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Played as Team 2v2 by default, where one team must beat the other's best ball. Individual Skins is also available, with every player competing on their own.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">In Individual, every skin settles across the whole pool: each skin you win collects the per-skin value from every other player in your group, and every skin anyone else wins costs you that value. Example: at $5/skin in a foursome, a skin pays its winner $15 (three players x $5). Win 4 skins while the others win 12 between them and you break exactly even: $60 collected, $60 paid.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Razzle Dazzle</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A rotating team game. Four players split into two teams of two, with pairings rotating each match. First team to 3 points wins the match pot.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Each hole awards up to 2 points: 1 for low team combined net, 1 for low individual net across all four players.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Three bonuses: <strong>Sweep</strong> (3 points in 2 holes), <strong>5-hole bonus</strong> (match reaches hole 5 without a winner), and <strong>Birdie bonus</strong> (per birdie, net or gross). All amounts configurable.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Match Play</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Teams (default):</strong> two teams of two play hole by hole on best-ball net. The lower best-ball net wins the hole (1 point); ties are halved (0.5 each).</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Heads Up</strong> is the other Match type, chosen in Match Play's settings when a foursome has 4 players: instead of one 2v2 match, each game runs two simultaneous 1v1 matches with their own pairings and results, settling independently. 2-player rounds are always Heads Up.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>Presses</strong> are configurable and apply per match.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Vegas</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Each team combines their two net scores into a two-digit number, lower score first, so net 3 and net 5 becomes 35. The team with the lower number wins the point difference.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">A birdie or better flips the other team's digits (35 becomes 53), which can swing a hole hard. Dollar value is set per point.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Wolf</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A per-hole rotating game. One player is the Wolf each hole and either takes a partner as the others tee off or goes lone wolf against the field. Points-based, with a dollar amount set per point.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Rotation:</strong> a fixed 4-hole rotation in the tee order set in Wolf's settings, where you also choose whether the wolf hits last or first. Holes 17 and 18 use Last Place Wolf, where the player with the fewest points becomes wolf.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Partner wolf:</strong> watching drives in order, the Wolf can claim a player as a partner, but must decide before the next player tees off. Wolf plus partner against the other two. Winner by individual low net (best ball) or combined net, configurable.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Lone wolf:</strong> the Wolf passes on every drive and plays alone, 1 vs 3. Scoring configurable: wolf net vs the best net of the other three, or wolf net doubled vs the sum of the best two nets.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Blind wolf:</strong> the Wolf declares he is playing alone before any tee shots. Same as lone wolf, points multiplied (default 2x).</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>Points:</strong> partner win, 1 pt each. Lone wolf win, 3 pts to the wolf and minus 1 to each other player. Lone wolf loss, wolf loses 3 and others gain 1 each. Blind wolf multiplies those. Tied holes push.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Hammer</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A per-hole doubling game, played 2v2 with four players or heads-up 1v1 with two. At any point on a hole a side can throw the hammer to double the stakes. The other side must accept and play on at double, or concede and pay the current value right away.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A hole with no hammer is worth the base value; each accepted hammer doubles it. Maximum hammers per hole is configurable.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Two throw modes set who can throw and when. <strong>Anyone Anytime</strong> lets either side throw at any point. <strong>Alternating</strong> starts each hole open to either side; once a side throws, the right to throw passes to the other side for the rest of that hole. Every hole starts fresh.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Scoring is configurable: <strong>Best Ball</strong> (the lower net of the pair) or <strong>Combined Net</strong> (both nets added). It applies to hole winners and concede decisions alike. Heads-up simply uses each player's own net.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Halved holes (tied, no concede) either carry the full value forward or reset to base, configurable. Played in segments, with teams rotating each segment.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Four-Ball</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;font-size:12.5px;color:var(--color-text-secondary);line-height:1.6">Best ball. Everyone plays their own ball, and on each hole the team takes its <b>lowest net score</b> and throws the rest away. Low team total over the round wins the pot. Nobody has to play well every hole, they just have to not both blow up on the same one.<br><br><b>Teams.</b> 2-man or 4-man. Set them in the Games tab, or let the app pair them. Tap any player to swap two teams around.<br><br><b>The pot.</b> Every player antes. One pot for the whole field, or a separate pot inside each foursome. Pays the winner, or first and second on a configurable split. Ties split evenly, or can be broken on a back-nine countback.<br><br><b>Nothing pays until every team in the pot has finished.</b> A team that has not teed off is not leading, it is simply unplayed, and the pot sits unawarded until the last card is in.<br><br>Standings are shown to par, not as a raw net total, because a team through 3 holes and a team through 4 cannot be compared any other way.<br><br><b>Scope.</b> Foursome is the default: each group plays for its own pot, and strokes come off that group's best player, exactly like every other game. Set it to Field and all eight play for one pot, which means strokes then come off the best player in the trip. See Foursomes.<br><br><b>5-4-3.</b> An optional twist on how many balls count, available only with 4-man teams playing for a field pot. Instead of one best ball on every hole, the number that counts is set by the hole's par: <b>two</b> balls on a par 5, <b>three</b> on a par 4, <b>four</b> on a par 3. The team's hole score is the sum of that many best nets, and par for the hole becomes par times the same number, so a par 4 where three balls count is played against 12.<br><br>It changes the game completely. Best ball rewards one player catching fire; 5-4-3 rewards a team with no passengers, and the par 3s are where it is won and lost, because every single ball counts. A team a ball short on a hole has the missing ball scored as a net triple bogey rather than ignored.<br><br>The scorecard box highlights which balls counted on the current hole, so a team can see why a number is what it is. Turning it on needs 4-man teams and Field scope; narrowing either afterwards switches it back off rather than leaving a two-man team scored against a three-ball hole.</div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Snake</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A putting side game. Assign the snake each hole to whoever 3-putted. The first holder sets the starting pot, and each transfer grows it (doubles or a flat increment).</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">Whoever holds the snake at the end of the round pays out, either the holder paying each other player, or the holder paying a pot that splits among the rest.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector(\'.htp-car\');var open=b.style.display===\'none\';b.style.display=open?\'block\':\'none\';if(c)c.textContent=open?\'\u25b2\':\'\u25bc\';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Nines</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Also called 5-3-1 or the nine point game. Built for a threesome, and the app will only run it with exactly three in a foursome. Nine points are contested on every hole and the most points at the end wins.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Scoring:</strong> low net takes 5, middle 3, high 1. Strokes come off the foursome low man, the same as every other foursome game.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Ties:</strong> tied players add the points for the places they occupy and split them evenly. Two tie for low, that is 5 and 3 shared, so 4 each and 1 for the high man. Two tie for high, that is 3 and 1 shared, so 5 for the low man and 2 each. All three tie, 3 apiece. Every hole still adds up to nine.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Blitz:</strong> optional, off by default. Beat both opponents by two or more on a hole and you take all nine, with nothing for the other two.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Money:</strong> you pay the point difference to each of the other two players. Set the rate per point in the Games tab.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">A hole scores nothing until all three have posted. Unplayed holes never move money.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Grinders</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">A team game for people who do not have a team. Your <strong>foursome</strong> earns a grinder on a hole when <em>every</em> player in it is par or better. Not the best ball, not three of the four. Everybody.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>The pot is the whole field.</strong> Every player antes, once, into a single pot. What a grinder is worth is not the ante and is not knowable while you are playing: the pot is divided by the total number of grinders earned by <em>every</em> group in the trip, and each group then collects its own count multiplied by that figure, split evenly among its members.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">That is the point of the game. A group that grinds out six of them still gets paid less per grinder if the rest of the field also had a good day, and a group that manages two on a brutal afternoon can clean up. You are not playing the other groups hole by hole, you are betting on your foursome being steadier than they were. Nothing settles until the last card is in, because until then nobody knows the divisor.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Net by default.</strong> Par or better means <em>net</em> par or better, with strokes taken off the low man in the field, since the pot is field-wide. There is a gross toggle if you want it, but net is the default on purpose: a gross game is one the higher handicaps cannot contribute to, and this game only works if every player in the group can.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>No blood.</strong> If the entire field fails to earn a single grinder, the pot goes back. Everybody nets exactly zero and nobody quietly keeps it.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Two's Club</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Everyone puts the same amount in one pot for the whole trip. Every gross 2, on any hole in any round, earns an equal share of it: two 2s, two shares.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>A hole in one</strong> takes the whole pot from the 2s. More than one and they split it. With Aces on you can have it leave this pot alone. In a scramble or alt shot the app asks who hit it, and it is that player\'s alone.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">No 2s and no hole in one, no blood.</p></div></div><div style="border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);margin-bottom:6px;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer;background:var(--color-background-secondary)" onclick="(function(el){var b=el.nextElementSibling;var c=el.querySelector('.htp-car');var open=b.style.display==='none';b.style.display=open?'block':'none';if(c)c.textContent=open?'\u25b2':'\u25bc';})(this) "><span style="font-size:13px;font-weight:500;color:var(--color-text-primary)">Aces</span><span class="htp-car" style="font-size:11px;color:#1D9E75">\u25bc</span></div><div style="display:none;padding:10px 12px;border-top:0.5px solid var(--color-border-tertiary)"><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Each time a player makes a <strong>hole in one</strong>, everyone else pays him a set amount. Nothing goes in up front.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">In a scramble or alt shot it goes to the player who hit it, and his partners pay like everyone else.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">With Two\'s Club on too, you choose whether a hole in one takes that pot as well. A Team Cup uses its own ace and albatross bonus instead.</p></div></div>`},
     {id:'htp-weekend',title:'Winning the Weekend',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Each player's buy-in funds the <strong>Weekend Pot</strong>, set in Settings &gt; Trip Setup &gt; Weekend bet (0 for no pot). The winner is the lowest total net over the trip, the same order as the Standings leaderboard, and takes the pot minus their own buy-in; everyone else loses theirs.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6"><strong>If players tie</strong>, choose how it's broken: Countback (lowest net on the final round, then the last 9, 6 and 3, then the 18th), Split (tied players share the pot evenly), or We decide (the app shows the tie and you settle it). The choice locks once the bet is settled.</p>`},
     {id:'htp-money',title:'Money & Settlement',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Golf results calculate as you play. The Money screen has three areas: <strong>Bets</strong> shows the game money round by round (on a Team Cup trip this is <strong>Payouts</strong>, what the cup has paid so far), <strong>Expenses</strong> tracks shared costs and side bets, and <strong>Recap</strong> pulls everything into each player's full picture.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6">All figures are net. Until the trip is over, Recap's top card shows how things would settle if it ended now. Once every round is in, <strong>Settle up</strong> finds the fewest payments that square everyone, covering the games, the weekend bet, Two's Club and expenses together, and locks every round. If a score needs changing afterwards, undo it from the same tab.</p>`},
     {id:'htp-scr',title:'Scramble &amp; Alt Shot',body:`<p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px">Any round on a normal trip can be played as teams of 2 or 4: one ball and one score a team. It is gross, so no handicaps.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Setting it up.</strong> Settings &gt; Trip Setup &gt; Rounds, tap the round, then pick Scramble or Alt shot under Play. Tap Pick teams to choose them yourself or Fill by handicap. Teams lock once the round has a score.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Scoring.</strong> Enter one score for the team. Team scores on the Scores tab ranks every team, and so does Standings.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Low team pot.</strong> The one bet on these rounds. Set what each player puts in, how many places are paid, and the percent for each place. Tied teams share the places they cover. It pays when every team has finished and shows in Recap.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>What sits out.</strong> Side games and the weekend winner skip these rounds, and a team's 2 does not count in Two's Club. A hole in one does: the app asks who hit it.</p><p style="font-size:13px;color:var(--color-text-secondary);line-height:1.6;margin-bottom:8px"><strong>Team Cup.</strong> On a cup trip, a scramble is set in the round's lineup instead, and plays for the cup's point.</p>`},
@@ -12575,7 +12606,7 @@ function _launchPadHtml(r){
       +'<span class="lp-sub">Add players, change handicaps</span></div>';
   else h+='<div class="lp-tool lp-foursomes" onclick="window._lpFoursomes()">Configure foursomes'
     +'<span class="lp-sub">Move players between groups</span></div>';
-  if(!_noGames(r))h+='<div class="lp-tool lp-games" onclick="window._lpGames()">Select games'
+  h+='<div class="lp-tool lp-games" onclick="window._lpGames()">Select games'
     +'<span class="lp-sub">Choose what this group is playing for</span></div>';
   h+='</div></div>';
   return h;
@@ -16538,7 +16569,7 @@ function _e9ModalHtml(){
   if(_e9State.step===1)return _e9CourseHtml();
   return _e9CountHtml();
 }
-var _E9_GAMES=['Match Play','Vegas','Skins','Razzle Dazzle','Wolf','Hammer',"Two's Club",'Snake','Four-Ball'];
+var _E9_GAMES=['Match Play','Vegas','Skins','Razzle Dazzle','Wolf','Hammer',"Two's Club",'Snake','Four-Ball','Aces'];
 var _E9_MINP={'Vegas':4,'Razzle Dazzle':4,'Wolf':3};
 function _e9Top(idx){
   var ctx=(WK&&WK.name?_gtEsc(WK.name)+' · ':'')+'Emergency round';
@@ -16615,8 +16646,9 @@ function _e9CountHtml(){
   h+='<div class="qrw-lblrow"><span class="qrw-lbl">GAMES</span><span class="qrw-note">'+(nh==='front'?'Front 9':nh==='back'?'Back 9':'18 holes')+' · '+nP+' players</span></div>'
     +'<div class="qrw-card">'+_E9_GAMES.map(function(g,i){
       var need=_E9_MINP[g]||0,grey=nP<need,sel=!grey&&!!_gsGames[g];
+      var cupA=g==='Aces'&&!!(WK&&WK.cup&&WK.cup.on);if(cupA){grey=true;sel=false;}
       return '<div class="e9-game'+(grey?' off':'')+'"><span class="qrw-rt"><span class="qrw-rn">'+_gtEsc(g)+'</span></span>'
-        +(grey?'<span class="qrw-rs">Needs '+need+'</span>':'')
+        +(grey?'<span class="qrw-rs">'+(cupA?'The cup has its own':'Needs '+need)+'</span>':'')
         +'<label class="toggle"><input type="checkbox"'+(sel?' checked':'')+(grey?' disabled':'')+' onchange="window._e9ToggleGame('+i+')" aria-label="'+_gtEsc(g)+'"><span class="toggle-slider"></span></label></div>';}).join('')+'</div>'
     +'<div class="qrw-hint c">Stakes and settings are in the Games tab once the round starts.</div>';
   return '<div class="qrw" data-e9-step="2">'+_e9Top(2)+'<div class="qr-step-t qrw-title">How does it count?</div></div>'
@@ -16663,7 +16695,7 @@ function _e9Pick(key,val){_e9State[key]=val;}
 function _e9Next(){if(!_e9State.cn)return;_gsGames={};_e9State.step=2;_showE9Modal();}
 function _e9Advance(){_e9Next();}
 window._e9Next=_e9Next;
-window._e9ToggleGame=function(i){var games=['Match Play','Vegas','Skins','Razzle Dazzle','Wolf','Hammer',"Two's Club",'Snake','Four-Ball'];var g=games[i];if(!g)return;if(_gsGames[g])delete _gsGames[g];else _gsGames[g]=true;_showE9Modal();};
+window._e9ToggleGame=function(i){var g=_E9_GAMES[i];if(!g)return;if(_gsGames[g])delete _gsGames[g];else _gsGames[g]=true;_showE9Modal();};
 // v123.68: the shared hand form. A saved course comes back picked on the course screen.
 function _e9StartAddCourse(){
   window._hcOpen({ctx:(WK&&WK.name?WK.name+' \u00b7 ':'')+'Emergency round',bars:true,saveLabel:'Save and continue',
@@ -16741,6 +16773,7 @@ function addE9Round(){
   if(_gg['Vegas']){WK.vegasOn=true;WK.vegasVal=parseFloat(_gg['Vegas'].vegasVal)||WK.vegasVal||0.5;}
   if(_gg['Hammer']){WK.hammerOn=true;WK.hammerVal=parseFloat(_gg['Hammer'].hammerVal)||WK.hammerVal||2;}
   if(_gg["Two's Club"]){WK.twosOn=true;WK.twosAmt=parseFloat(_gg["Two's Club"].twosAmt)||WK.twosAmt||25;}
+  if(_gg['Aces']){WK.acesOn=true;if(WK.acesAmt==null)WK.acesAmt=20;}
   autoSave();
   STATE.currentRound=insertAt;
   STATE.currentHole=holeOffset(insertAt);
@@ -17500,16 +17533,17 @@ const GAME_DEFS=[
   {id:'fourball',label:'Four-Ball',onField:'fbOn',tripLevel:false,team:true},
   {id:'nines',label:'Nines',onField:'ninesOn',tripLevel:false,team:false},
   {id:'twos',label:"Two's Club",onField:'twosOn',tripLevel:true,team:false},
+  {id:'aces',label:'Aces',onField:'acesOn',tripLevel:true,team:false},
   // Grinders is scored per FOURSOME (every member par or better) but paid from one
   // FIELD pot, so it is not tripLevel and not team. gameFlagKey's default mapping
   // gives it grindersOn with no special case.
   {id:'grinders',label:'Grinders',onField:'grindersOn',tripLevel:false,team:false}
 ];
-function _gsIsOn(def,r){return def.tripLevel?!!WK[def.onField]:_noGames(r,def.id)?false:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
+function _gsIsOn(def,r){return def.tripLevel?(def.id==='aces'?_acesLive():!!WK[def.onField]):_noGames(r,def.id)?false:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
 function _gsSetOn(def,r,on,lane){
   lane=(lane===undefined)?_gsLane():lane;
   if(on&&!def.tripLevel&&_noGames(r,def.id))return;
-  if(def.tripLevel){WK[def.onField]=on;}
+  if(def.tripLevel){WK[def.onField]=on;if(on&&def.id==='aces'&&WK.acesAmt==null)WK.acesAmt=20;}
   else if(lane==='both'){WK.rounds[r][def.onField]=on;}
   else{const fs=_gsEnsureFs(r);fs[lane][def.onField]=on;if(on)WK.rounds[r].independentGames=true;}
   if(on&&def.team)sanitizeTeams(r);
@@ -18426,7 +18460,7 @@ function renderFourBallRound(){
   });
   el.innerHTML=h;
 }
-const GAME_KEY={'Match Play':'mp','Vegas':'vegas','Skins':'skins','Razzle Dazzle':'razzle','Wolf':'wolf','Hammer':'hammer',"Two's Club":'twos','Snake':'snake','Four-Ball':'fourball','Nines':'nines','Grinders':'grinders'};
+const GAME_KEY={'Match Play':'mp','Vegas':'vegas','Skins':'skins','Razzle Dazzle':'razzle','Wolf':'wolf','Hammer':'hammer',"Two's Club":'twos','Snake':'snake','Four-Ball':'fourball','Nines':'nines','Grinders':'grinders','Aces':'aces'};
 // The group sizes each game can actually SEAT. Absent from this table means the
 // game runs at any number. Every player-count question in the build derives from
 // here, including the reason strings, so there is one place to be wrong.
@@ -18450,6 +18484,7 @@ function _gameFieldNote(id,n){const s=_gameSizes(id);if(!s)return null;return n>
 // four. min() is only ever too permissive, never too strict, since min is itself
 // one of the sizes.
 function _gameLaneNote(id,r,lane){
+  if(id==='aces'&&WK.cup&&WK.cup.on)return 'A Team Cup has its own ace bonus';
   const _lens=flightsForRound(r).map(function(g){return (g||[]).length;});
   if(lane!=='both')return _gameGroupNote(id,(_lens[lane]||0));
   if(!_lens.length)return _gameGroupNote(id,0);
@@ -18480,8 +18515,8 @@ function _gsLaneLabelHtml(r){
   return '<div style="font-size:11px;color:var(--color-text-tertiary);margin:8px 0 6px">'+t+'</div>';
 }
 function _gsEnsureFs(r){const rd=WK.rounds[r];const nf=flightsForRound(r).length;if(!Array.isArray(rd.fsGames))rd.fsGames=[];while(rd.fsGames.length<nf)rd.fsGames.push({});for(let i=0;i<rd.fsGames.length;i++){if(!rd.fsGames[i]||typeof rd.fsGames[i]!=='object')rd.fsGames[i]={};}return rd.fsGames;}
-function _gsIsShared(def,r){return def.tripLevel?!!WK[def.onField]:!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
-function _gsLaneOn(def,r,lane){if(lane==='both')return _gsIsOn(def,r);if(def.tripLevel)return !!WK[def.onField];if(_noGames(r,def.id))return false;const rd=WK.rounds[r];if(rd&&rd[def.onField]===true)return true;const fs=rd&&Array.isArray(rd.fsGames)?rd.fsGames[lane]:null;return !!(fs&&fs[def.onField]===true);}
+function _gsIsShared(def,r){return def.tripLevel?_gsIsOn(def,r):!!(WK.rounds[r]&&WK.rounds[r][def.onField]);}
+function _gsLaneOn(def,r,lane){if(lane==='both')return _gsIsOn(def,r);if(def.tripLevel)return _gsIsOn(def,r);if(_noGames(r,def.id))return false;const rd=WK.rounds[r];if(rd&&rd[def.onField]===true)return true;const fs=rd&&Array.isArray(rd.fsGames)?rd.fsGames[lane]:null;return !!(fs&&fs[def.onField]===true);}
 window.switchGamesLane=function(lane){STATE.gamesLane=lane;STATE.fbCard=null;renderGamesTab();};
 function _gsShowBothModal(){const m=document.getElementById('gsBothModal');if(m)m.classList.add('visible');}
 window._gsCloseBothModal=function(){const m=document.getElementById('gsBothModal');if(m)m.classList.remove('visible');};
@@ -18492,12 +18527,11 @@ window._gsCancelIndep=function(){const m=document.getElementById('gsIndepConfirm
 window._gsOpenAddPicker=function(){
   if(!canEditTrip())return;
   const r=STATE.gamesViewRound!==undefined?STATE.gamesViewRound:STATE.currentRound;
-  if(_noGames(r))return;
   const _laneAP=_gsLane();
   // v124.9: the lane caption went; the sheet says where the game will go, the one moment it matters.
   const _apHd=document.getElementById('gsAddPickerHd');
   if(_apHd)_apHd.textContent=isMultiFlight(r)?(_laneAP==='both'?'Add to all foursomes':'Add to Foursome '+(_laneAP+1)):'Add Game';
-  const inactive=GAME_DEFS.filter(def=>{if((_laneAP!=='both'&&def.tripLevel)||_noGames(r,def.id))return false;return !_gsLaneOn(def,r,_laneAP);});
+  const inactive=GAME_DEFS.filter(def=>{if((_laneAP!=='both'&&def.tripLevel)||_gsNoGame(r,def.id))return false;return !_gsLaneOn(def,r,_laneAP);});
   const list=document.getElementById('gsAddPickerList');
   if(inactive.length===0){
     list.innerHTML='<div style="text-align:center;color:var(--color-text-secondary);padding:1rem 0;font-size:13px">All games are already active for this round.</div>';
@@ -18509,7 +18543,7 @@ window._gsOpenAddPicker=function(){
     // of whether it can be played, never by name or by how often it is used.
     const _yes=inactive.filter(def=>!_gameLaneNote(def.id,r,_laneAP));
     const _no=inactive.filter(def=>_gameLaneNote(def.id,r,_laneAP));
-    const _split=(_yes.length&&_no.length)?'<div class="gs-add-split"><i></i><span>Not available for these foursomes</span><i></i></div>':'';
+    const _split=(_yes.length&&_no.length)?'<div class="gs-add-split"><i></i><span>'+(_no.every(def=>def.id==='aces')?'Not available on this trip':'Not available for these foursomes')+'</span><i></i></div>':'';
     // v123.56: a game locked by foursome size gets a way to the foursomes. v124.36: "the wrong size", since Nines
     // wants exactly 3 and a foursome of four is too big for it, not too small.
     const _size=_no.some(def=>/Needs \d[\d, or]* players/.test(String(_gameLaneNote(def.id,r,_laneAP)||'')));
@@ -18537,7 +18571,7 @@ window._gsAddGame=function(gameId){
   if(!canEditTrip())return;
   const r=STATE.gamesViewRound!==undefined?STATE.gamesViewRound:STATE.currentRound;
   const def=GAME_DEFS.find(d=>d.id===gameId);
-  if(!def||_noGames(r,def.id))return;
+  if(!def||_gsNoGame(r,def.id))return;
   const _lane=_gsLane();
   // Not a duplicate of the picker's grey-out: that only styles a row, and this
   // function is reachable directly from a row rendered before the roster changed.
@@ -18677,7 +18711,8 @@ const _GS_RESET={
   fourball:{keys:['fbScope','fbTeamSize','fbTeams','fbTeamsManual','fbAnte','fbPays','fbTie','fbFive43','fbGross']},
   grinders:{keys:['grindersAnte','grindersNet']},
   nines:{keys:['ninesBlitz','ninesVal']},
-  twos:{trip:{twosAmt:25}}
+  twos:{trip:{twosAmt:25}},
+  aces:{trip:{acesAmt:20,acesTwos:true}}
 };
 function _gsGameHasScores(r,def,lane){
   if(def.tripLevel)return WK.rounds.some(function(_,ri){return _gsRoundHasScores(ri);});
@@ -19013,6 +19048,7 @@ function _gsSetupBody(def,r){
   if(def.id==='vegas')return _gsVegasSetupBody(r);
   if(def.id==='wolf')return _gsWolfSetupBody(r);
   if(def.id==='twos')return _gsTwosSetupBody(r);
+  if(def.id==='aces')return _gsAcesSetupBody(r);
   if(def.id==='nines')return _gsNinesSetupBody(r);
   if(def.id==='mp')return _gsMPSetupBody(r);
   if(def.id==='hammer')return _gsHammerSetupBody(r);
@@ -19187,6 +19223,33 @@ function _gsWolfOrderHtml(r){
   }
   return _gsSec('Tee order')+_gsLaneLabelHtml(r)+pillRow+h+'<div class="gs-tnote">Pick anyone in any box. A player already in the order swaps places.</div>';
 }
+function _gsAcesSetupBody(r){
+  const v=_acesAmt();
+  let h=_gsSec('Money',_gsInfoBtn('_gsAcesInfo','How Aces works'));
+  h+=_gsRow('Each player pays','To the shooter<br>±$5 or type any',
+    '<div class="gs-money"><button type="button" aria-label="Less" onclick="_gsAcesStep(this,-5)">−</button><span>$</span>'
+    +'<input class="ie-num" type="number" inputmode="decimal" min="0" value="'+v+'" onchange="_gsAcesAmt(this.value)"/>'
+    +'<button type="button" aria-label="More" onclick="_gsAcesStep(this,5)">+</button></div>');
+  h+=_gsRow("Two's Club pot",'Does a hole in one take it too?',_gsSeg([['yes','Yes'],['no','No']],WK.acesTwos===false?'no':'yes','_gsAcesTwos(VAL)'),true,!WK.twosOn,"Two's Club is off");
+  return h;
+}
+window._gsAcesAmt=function(v){
+  if(!canEditTrip())return;
+  WK.acesAmt=Math.max(0,Math.round((parseFloat(v)||0)*100)/100);autoSave();s2WriteActive();_gsRefreshAfterEdit();
+};
+window._gsAcesStep=function(btn,d){
+  if(!canEditTrip())return;
+  var inp=btn.parentNode.querySelector('input');if(!inp)return;
+  var v=Math.max(0,Math.round(((parseFloat(inp.value)||0)+d)*100)/100);
+  inp.value=v;window._gsAcesAmt(v);
+};
+window._gsAcesTwos=function(v){
+  if(!canEditTrip())return;
+  WK.acesTwos=v!=='no';autoSave();s2WriteActive();_gsRefreshAfterEdit();
+};
+window._gsAcesInfo=function(){
+  _infoSheet({icon:'ti-info-circle',title:'Aces',body:'Each time a player makes a <b>hole in one</b>, everyone else pays him the amount. Nothing goes in up front.<br><br>In a scramble or alt shot it goes to the player who hit it. His partners pay like everyone else.<br><br>If Two\'s Club is on, you choose whether a hole in one takes that pot too.'});
+};
 function _gsTwosSetupBody(r){
   // v123.98: Money with the rules behind an (i), the pot per player (trip-wide, WK.twosAmt) and a Total
   // pot row carrying the running count of twos, in place of "Pot total" and the trip note.
@@ -19200,6 +19263,8 @@ function _gsTwosSetupBody(r){
     +'<button type="button" aria-label="More" onclick="_gsTwosStep(this,5)">+</button></div>');
   const sh=twosShares();
   h+=_gsRow('Total pot',n+' players × '+$(amt)+'<br>'+(sh.ace?(sh.open?'A hole in one needs a name':sh.tot===1?'A hole in one takes it':sh.tot+' holes in one, '+$(pot/sh.tot)+' each'):(tw>0?(tw+' two'+(tw===1?'':'s')+' so far, '+$(pot/tw)+' each'):'No twos yet')),'<span class="gs-fbpot">'+$(pot)+'</span>');
+  const _nr=WK.rounds.findIndex(function(_,rr){return _noGames(rr,'twos');});
+  if(_nr>=0)h+='<div class="gs-tnote">2s don\u2019t count in '+_trFmtA(_nr)+'. '+(_acesLive()&&WK.acesTwos===false?'Aces is set to leave this pot alone.':'Only a hole in one takes the pot there.')+'</div>';
   return h;
 }
 window._gsTwosStep=function(btn,d){
@@ -19209,7 +19274,7 @@ window._gsTwosStep=function(btn,d){
   inp.value=v;WK.twosAmt=v;autoSave();s2WriteActive();_gsRefreshAfterEdit();
 };
 window._gsTwosInfo=function(){
-  _infoSheet({icon:'ti-info-circle',title:'Twos',body:'Everyone puts the same amount in one pot for the whole trip. Every gross <b>2</b>, on any hole in any round, earns an equal share of it.<br><br>A <b>hole in one</b> takes the whole pot from the 2s. More than one and they split it.<br><br>If nobody makes a 2 or a 1, nobody wins or loses.'});
+  _infoSheet({icon:'ti-info-circle',title:'Twos',body:'Everyone puts the same amount in one pot for the whole trip. Every gross <b>2</b>, on any hole in any round, earns an equal share of it.<br><br>'+(_acesLive()&&WK.acesTwos===false?'A <b>hole in one</b> is paid by Aces and leaves this pot alone.<br><br>If nobody makes a 2, nobody wins or loses.':'A <b>hole in one</b> takes the whole pot from the 2s. More than one and they split it.<br><br>If nobody makes a 2 or a 1, nobody wins or loses.')});
 };
 // v123.75: the shared pieces of a game's settings.
 function _gsSec(t,extra){return '<div class="sec-hd gs-sec">'+t+(extra||'')+'</div>';}
@@ -19522,19 +19587,15 @@ function renderGamesTab(){
   const r=STATE.currentRound;
   STATE.gamesViewRound=r;
   renderRdPicker('ctxRdSel',r,'switchGamesRound',false);
-  if(_noGames(r)){
-    const _lb=document.getElementById('gamesLaneBar');if(_lb)_lb.innerHTML='';
-    const _gs=document.getElementById('gamesGameSel');_cupStrip(_gs);_gs.innerHTML='';
-    document.getElementById('gamesContent').innerHTML='<div class="gs-empty-state">No side games in '+_trFmtA(r)+'.<br><span style="color:var(--color-text-tertiary);font-size:12px">Teams play one ball. Their scores are on the Scores tab.</span></div>';
-    return;
-  }
-  const _mf=isMultiFlight(r);
+  // v125.68: a trip scramble offers the two hole in one games, both the trip's, so it has no foursome bar.
+  const _scr=_noGames(r);
+  const _mf=isMultiFlight(r)&&!_scr;
   const _laneBar=document.getElementById('gamesLaneBar');
   if(_laneBar){if(_mf){const _fl=flightsForRound(r);let _lh='<div class="gf-filter">';_fl.forEach((_,fi)=>{_lh+='<button class="'+(_gsLane()===fi?'on':'')+'" onclick="switchGamesLane('+fi+')">'+(_fl.length>3?'F':'Foursome ')+(fi+1)+'</button>';});_lh+='<button class="'+(_gsLane()==='both'?'on':'')+'" onclick="switchGamesLane(\'both\')">All</button></div>';_laneBar.innerHTML=_lh;}else{_laneBar.innerHTML='';if(_gsLane()!=='both')STATE.gamesLane='both';}}
   const _curLane=_mf?_gsLane():'both';
-  const activeGames=GAME_DEFS.filter(def=>!_noGames(r,def.id)&&_gsLaneOn(def,r,_curLane));
+  const activeGames=GAME_DEFS.filter(def=>!_gsNoGame(r,def.id)&&_gsLaneOn(def,r,_curLane));
   // v125.65: a cup Scramble or Alt shot round offers Add only while its own match is off.
-  const _canAdd=canEditTrip()&&GAME_DEFS.some(def=>!_noGames(r,def.id)&&(def.id!=='mp'||!_noGames(r,'skins')||!_gsLaneOn(def,r,_curLane)));
+  const _canAdd=canEditTrip()&&GAME_DEFS.some(def=>!_gsNoGame(r,def.id)&&(_scr?!_gsLaneOn(def,r,_curLane):(def.id!=='mp'||!_noGames(r,'skins')||!_gsLaneOn(def,r,_curLane))));
   const gameSel=document.getElementById('gamesGameSel');
   _cupStrip(gameSel);
   if(activeGames.length===0){
@@ -19545,7 +19606,8 @@ function renderGamesTab(){
     // Wolf and F2 Skins, and the shared lane would still say the round had none. Say what is true,
     // and say where the games actually are.
     let _emptyMsg=canEditTrip()?'No games yet for this round. Tap + Add Game above to set one up.':'No games set up for this round yet.';
-    if(isMultiFlight(r)){
+    if(_scr)_emptyMsg=(canEditTrip()?'No games yet for this round.':'No games set up for this round yet.')+'<br><span style="color:var(--color-text-tertiary);font-size:12px">In '+_trFmtA(r)+' only Two\'s Club and Aces can be played. Teams play one ball.</span>';
+    else if(isMultiFlight(r)){
       const _elsewhere=[];
       flightsForRound(r).forEach(function(_,_fi){
         if(_fi===_curLane)return;
@@ -19652,11 +19714,12 @@ function renderGamesContent(){
           _seen[pi]++;if(rr===_tr)_rows.push({h,pi,k:_seen[pi]});}}});
     const _tot=calcTwos().reduce((x,y)=>x+y,0);
     let h='<div class="section-card mpk"><div class="mpk-hd"><b>Pot '+_m(_pot)+'</b><span>Trip · '+_m(_amt)+' a player · '+_n+(_n===1?' player':' players')+'</span></div>';
-    const _ra=_allAces().filter(a=>a.r===_tr),_sh=twosShares();
+    const _ra=_twosAces().filter(a=>a.r===_tr),_sh=twosShares();
     _ra.forEach(a=>{
       h+='<div class="twk"'+(a.pi==null?' onclick="_aceAskOpen()"':'')+'><span><span class="hd">'+(a.h+1)+'</span></span><span>'+(a.pi==null?'Who made it? \u203a':_gtEsc(displayName(a.pi)))+'</span><span class="tc">Hole in one</span></div>';
     });
-    if(!_ra.length)if(!_rows.length)h+='<div class="twk-e">No 2s this round</div>';
+    if(_noGames(_tr)){if(!_ra.length)h+='<div class="twk-e">2s don\u2019t count in '+_trFmtA(_tr)+'</div>';}
+    else if(!_ra.length)if(!_rows.length)h+='<div class="twk-e">No 2s this round</div>';
     _rows.forEach(x=>{
       const par=_fbHolePar(_tr,x.h),tag=par===4?'<span class="mpk-hm" style="margin-left:6px">Eagle</span>':par>=5?'<span class="mpk-hm" style="margin-left:6px">Albatross</span>':'';
       h+='<div class="twk"><span><span class="hd">'+(x.h+1)+'</span></span><span>'+_gtEsc(displayName(x.pi))+tag+'</span><span class="tc">His '+_ord(x.k)+'</span></div>';
@@ -19667,6 +19730,18 @@ function renderGamesContent(){
     else{const _done=WK.rounds.every((_,rr)=>isRoundComplete(rr));
       ftL=_tot+(_tot===1?' two':' twos')+' on the trip · '+_m(_pot/_tot)+' each'+(_done?'':' so far');}
     h+='<div class="mpk-ft"><span>'+ftL+'</span>'+ftC+'</div></div>';
+    document.getElementById('gamesContent').innerHTML=h;
+  }
+  if(g==='aces'){
+    // v125.68: what a 1 is worth, one row per hole in one this round, the trip's count.
+    const _v=_acesAmt(),_all=_allAces(),_ra=_all.filter(a=>a.r===r),_open=_all.filter(a=>a.pi==null).length,_done=_all.length-_open;
+    const _m='$'+(Math.round(_v*100)%100?_v.toFixed(2):String(Math.round(_v)));
+    let h='<div class="section-card mpk"><div class="mpk-hd"><b>'+_m+' a player</b><span>Trip \u00b7 to whoever makes a 1</span></div>';
+    _ra.forEach(function(a){
+      h+='<div class="twk"'+(a.pi==null?' onclick="_aceAskOpen()"':'')+'><span><span class="hd">'+(a.h+1)+'</span></span><span>'+(a.pi==null?'Who made it? \u203a':_gtEsc(displayName(a.pi)))+'</span><span class="tc">Hole in one</span></div>';
+    });
+    if(!_ra.length)h+='<div class="twk-e">No hole in one this round</div>';
+    h+='<div class="mpk-ft"><span>'+(_open?'Waiting on who made the hole in one':_done?_done+(_done===1?' hole':' holes')+' in one on the trip':'None on the trip yet')+'</span></div></div>';
     document.getElementById('gamesContent').innerHTML=h;
   }
   if(def){
@@ -20268,6 +20343,12 @@ function settleItem(key){
     if(!STATE.roundSettleData)STATE.roundSettleData={};
     STATE.roundSettleData.twos={settledAt:new Date().toISOString(),scoreHash:_twosHash(),snapNet:t.amts.slice(),total:t.total};
   }
+  if(key==='aces'){
+    const a=acesAward();
+    if(a.open){showMsg('Pick who made the hole in one first.');return;}
+    if(!STATE.roundSettleData)STATE.roundSettleData={};
+    STATE.roundSettleData.aces={settledAt:new Date().toISOString(),scoreHash:_acesHash(),snapNet:a.amts.slice(),total:a.total};
+  }
   if(key==='pot'){
     const a=potAward();
     // Never settle a bet nobody won. The button is already hidden in this state; this is the
@@ -20349,6 +20430,7 @@ function _settleOpenKeys(){
   WK.rounds.forEach(function(_,r){if(!S.includes(r))k.push(r);});
   if(!WK.isQuickRound&&!S.includes('pot')&&potAward().mode!=='pending')k.push('pot');
   if(WK.twosOn&&!S.includes('twos'))k.push('twos');
+  if(_acesLive()&&!S.includes('aces'))k.push('aces');
   if((STATE.expenses||[]).some(_expLive)&&!S.includes('expenses'))k.push('expenses');
   return k;
 }
@@ -20545,6 +20627,18 @@ function renderMoney(){
       b+=`<div class="mn-list">${_list(twosNet,_byNet(twosNet),i=>_det[i].length?`<span class="mn-sm"> · ${_sh.ace?`hole in one, ${_det[i].join(', ')}`:`${_det[i].length} two${_det[i].length>1?'s':''}, ${_det[i].join(', ')}`}</span>`:'')}</div>`;
     }
     html+=_row('twos',"Two's Club",sub,_chip(twosSettled?'done':''),b);
+  }
+
+  // ---- Aces ----
+  if(_acesLive()){
+    const _ac=acesAward();
+    const sub=(_ac.open?'Waiting on a name':_ac.total===1?'1 hole in one':_ac.total?_ac.total+' holes in one':'No hole in one yet')+` · ${_$(_acesAmt())} a player`;
+    let b='';
+    if(acesSettleStale())b+=`<div style="margin:6px 14px 8px;padding:8px 10px;border-radius:6px;background:rgba(216,90,48,0.12);border:0.5px solid #D85A30;font-size:11px;font-weight:500;color:#D85A30">Something changed after Aces was settled. What was paid no longer matches. Unsettle and settle again to correct it.</div>`;
+    if(_ac.open)b+=`<div class="mn-note" onclick="_aceAskOpen()">Who made the hole in one? Tap to pick. ›</div>`;
+    if(_ac.total)b+=`<div class="mn-list">${_list(_ac.amts,_byNet(_ac.amts),i=>_ac.made[i].length?`<span class="mn-sm"> · ${_ac.made[i].length>1?_ac.made[i].length+' holes in one':'hole in one'}, ${_ac.made[i].join(', ')}</span>`:'')}</div>`;
+    else if(!_ac.open)b+=`<div class="mn-note">Nobody pays until someone makes one.</div>`;
+    html+=_row('aces','Aces',sub,_chip(_st.includes('aces')?'done':''),b);
   }
   html+=`<div class="mn-exnote">Who pays whom is on Recap.</div>`;
 
@@ -21742,7 +21836,7 @@ function _settleNums(){
   const _awardNote=potAwardNote(_award);
 
   // Build audit per player
-  const auditGolf=WK.players.map(()=>({pot:0,mp:[],vegas:[],skins:[],razzle:[],wolf:[],hammer:[],fourball:[],grinders:[],tpot:[],settled:[],twos:0,cup:[],total:0}));
+  const auditGolf=WK.players.map(()=>({pot:0,mp:[],vegas:[],skins:[],razzle:[],wolf:[],hammer:[],fourball:[],grinders:[],tpot:[],settled:[],twos:0,aces:0,cup:[],total:0}));
   const _psA=potSnap();
   if(allDone&&!WK.isQuickRound){potRankData.forEach((d)=>{auditGolf[d.pi].pot=_psA?_psA.snapNet[d.pi]:_award.amts[d.pi];});}
   WK.rounds.forEach((_,r)=>{
@@ -21845,6 +21939,8 @@ function _settleNums(){
   {const _twA=twosAward(),_twS2=twosSnap();
    const _twAmts=_twS2?_twS2.snapNet:_twA.amts;
    WK.players.forEach((_,i)=>{auditGolf[i].twos=_twAmts[i]||0;});}
+  {const _acS=acesSnap(),_acAmts=_acS?_acS.snapNet:acesAward().amts;
+   WK.players.forEach((_,i)=>{auditGolf[i].aces=_acAmts[i]||0;});}
   // Snake net per player across all rounds
   const snakeNet=Array(n).fill(0);
   if(gameOnAny('snake')){
@@ -21860,7 +21956,7 @@ function _settleNums(){
       calcNinesNetAllFlights(r).forEach((v,i)=>{ninesNet[i]+=v;});
     });
   }
-  auditGolf.forEach((a,i)=>{a.total=a.pot+a.mp.reduce((s,x)=>s+x.val,0)+a.vegas.reduce((s,x)=>s+x.val,0)+a.skins.reduce((s,x)=>s+x.val,0)+a.razzle.reduce((s,x)=>s+x.val,0)+a.wolf.reduce((s,x)=>s+x.val,0)+a.hammer.reduce((s,x)=>s+x.val,0)+a.fourball.reduce((s,x)=>s+x.val,0)+a.grinders.reduce((s,x)=>s+x.val,0)+a.tpot.reduce((s,x)=>s+x.val,0)+a.settled.reduce((s,x)=>s+x.val,0)+a.twos+snakeNet[i]+ninesNet[i];});
+  auditGolf.forEach((a,i)=>{a.total=a.pot+a.mp.reduce((s,x)=>s+x.val,0)+a.vegas.reduce((s,x)=>s+x.val,0)+a.skins.reduce((s,x)=>s+x.val,0)+a.razzle.reduce((s,x)=>s+x.val,0)+a.wolf.reduce((s,x)=>s+x.val,0)+a.hammer.reduce((s,x)=>s+x.val,0)+a.fourball.reduce((s,x)=>s+x.val,0)+a.grinders.reduce((s,x)=>s+x.val,0)+a.tpot.reduce((s,x)=>s+x.val,0)+a.settled.reduce((s,x)=>s+x.val,0)+a.aces+a.twos+snakeNet[i]+ninesNet[i];});
   // v125.10: the cup's payouts, entry and aces.
   if(typeof _cupMoney==='function'){const _cm=_cupMoney();auditGolf.forEach((a,i)=>{a.cup=_cm.rows[i];a.total+=_cm.tot[i];});}
 
@@ -21878,6 +21974,8 @@ function _settleNums(){
     if(potSettledFlag&&_ps2)out-=_ps2.snapNet[i];
     const _ts2=twosSnap();
     if(twosSettledFlag&&_ts2)out-=_ts2.snapNet[i];
+    const _as2=acesSnap();
+    if((STATE.settledRounds||[]).includes('aces')&&_as2)out-=_as2.snapNet[i];
     return out;
   });
   const txns=simplifyDebts(outstandingNet);
@@ -21952,6 +22050,8 @@ function renderSettle(){
       if(S.includes('twos'))set.push({l:"Two's Club",d:'settled',v:a.twos});
       else{const d=calcTwosDetail()[pi],sh=twosShares();gt.push({l:"Two's Club",v:a.twos,rows:[{l:sh.open?'Waiting on who made the hole in one':d.length?(sh.ace?'Hole in one, ':'')+d.join(', '):sh.ace?'Lost to a hole in one':'No 2s',d:'',v:a.twos}]});}
     }
+    if(S.includes('aces')&&(gameOn('aces',0)||a.aces))set.push({l:'Aces',d:'settled',v:a.aces});
+    else if(gameOn('aces',0)){const ac=acesAward(),d=ac.made[pi];gt.push({l:'Aces',v:a.aces,rows:[{l:d.length?'Hole in one, '+d.join(', '):ac.open?'Waiting on who made the hole in one':ac.total?'Paid for a hole in one':'No hole in one',d:'',v:a.aces}]});}
     if(allDone&&!WK.isQuickRound){
       if(S.includes('pot'))set.push({l:'Weekend bet',d:'settled',v:a.pot});
       else gt.push({l:'Weekend bet',v:a.pot,rows:[{l:a.pot>0?'Won the pot':a.pot<0?'Buy-in':'No change',d:'',v:a.pot}]});
