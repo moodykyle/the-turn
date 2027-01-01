@@ -21,6 +21,92 @@
   }
   if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',injectIcons);}else{injectIcons();}
 })();
+
+// v125.70 (Kyle 1 Jan 2027): errors are saved to the app_errors table. This sits in the first script block so it
+// still runs when the main one fails to parse. It must never throw and never changes the screen. The URL, key and
+// version are read out of the main script's text, so there is one copy of each; the bracketed letters keep these
+// patterns from matching themselves.
+(function(){
+  var Q='tt_errq',MAX=5,KEEP=10,count=0,seen=Object.create(null),busy=false,cfg=null,q=[];
+  var NOISE=/Failed to fetch|Load failed|NetworkError|network connection was lost|AbortError|operation was aborted|ResizeObserver loop|^Script error\b/i;
+  try{q=JSON.parse(localStorage.getItem(Q)||'[]');if(!Array.isArray(q))q=[];}catch(x){q=[];}
+  function store(){q=q.slice(-KEEP);try{localStorage.setItem(Q,JSON.stringify(q));}catch(x){}}
+  function conf(){
+    if(cfg)return cfg;
+    var t='',s=document.scripts,i;
+    for(i=0;i<s.length;i++)t+=(s[i].textContent||'')+'\n';
+    function m(re){var x=t.match(re);return x?x[1]:'';}
+    cfg={url:m(/SB_UR[L]='(https:\/\/[^']+)'/),key:m(/SB_KE[Y]='(eyJ[^']+)'/),ver:m(/APP_VERSIO[N]='(v\d+\.\d+)'/)};
+    return cfg;
+  }
+  // A link's tail can carry sign-in tokens, so it goes; the line and column after it stay.
+  function clean(v,max){
+    return String(v==null?'':v)
+      .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g,'[token]')
+      .replace(/(https?:\/\/[^\s?#()]+)[?#][^\s()]*?(?=(?::\d+:\d+)?(?:[\s()]|$))/g,'$1')
+      .replace(/((?:access|refresh)_token|apikey)=[^&\s]+/gi,'$1=[x]')
+      .replace(/[^\s@"'<>()\/]+@[^\s@"'<>()\/]+\.[A-Za-z]{2,}/g,'[email]')
+      .slice(0,max);
+  }
+  function text(v){
+    try{
+      if(v&&v.message)return (v.name?v.name+': ':'')+v.message;
+      return typeof v==='string'?v:String(JSON.stringify(v));
+    }catch(x){return String(v);}
+  }
+  function where(){
+    try{
+      var out=[],els=document.querySelectorAll('[id$="Screen"],[id$="Modal"],[id^="view-"]'),i;
+      for(i=0;i<els.length;i++)if(els[i].getClientRects().length)out.push(els[i].id);
+      return out.join('+').slice(0,60);
+    }catch(x){return '';}
+  }
+  function trip(){
+    try{return String((typeof WK!=='undefined'&&WK&&WK._id)||(typeof viewingTripId!=='undefined'&&viewingTripId)||'').slice(0,64);}
+    catch(x){return '';}
+  }
+  function bearer(){try{return sbBearer()||conf().key;}catch(x){return conf().key;}}
+  function post(row,tok){
+    return fetch(conf().url+'/rest/v1/app_errors',{method:'POST',headers:{'apikey':conf().key,'Authorization':'Bearer '+tok,'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify(row)});
+  }
+  function flush(){
+    try{
+      if(busy||!q.length||navigator.onLine===false||!conf().url||!conf().key)return;
+      var row=q[0],tok=bearer();
+      busy=true;
+      post(row,tok).then(function(r){return r.status===401&&tok!==conf().key?post(row,conf().key):r;}).then(function(r){
+        busy=false;
+        // Sent, or a row the table will never take. Anything else waits for the next try.
+        if(r.ok||r.status===400||r.status===413){var i=q.indexOf(row);if(i>=0)q.splice(i,1);store();flush();}
+      }).catch(function(){busy=false;});
+    }catch(x){busy=false;}
+  }
+  function report(kind,msg,stack){
+    try{
+      if(!/(^|\.)maketheturn\.golf$/.test(location.hostname))return;
+      msg=clean(msg,500);
+      if(!msg||NOISE.test(msg)||count>=MAX||seen[msg])return;
+      seen[msg]=1;count++;
+      q.push({version:conf().ver,kind:kind,message:msg,stack:clean(stack,4000),screen:where(),page:String(location.pathname).slice(0,100),device:clean(navigator.userAgent,300),trip_id:trip()});
+      store();flush();
+    }catch(x){}
+  }
+  window.addEventListener('error',function(e){
+    if(!e||(!e.message&&!e.error))return;
+    report('error',(e.message||text(e.error))+' @ '+(e.lineno||0)+':'+(e.colno||0),e.error&&e.error.stack);
+  });
+  window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;report('rejection',text(r),r&&r.stack);});
+  var was=console.error;
+  console.error=function(){
+    var a=[].slice.call(arguments),err=null,i;
+    if(was)was.apply(console,a);
+    for(i=0;i<a.length;i++)if(a[i]&&a[i].stack){err=a[i];break;}
+    report('logged',a.map(text).join(' '),err&&err.stack);
+  };
+  window.addEventListener('online',flush);
+  window.addEventListener('load',function(){setTimeout(flush,4000);});
+  if(location.hash==='#errtest')window.addEventListener('load',function(){setTimeout(function(){report('error','errtest '+new Date().toISOString(),'');},1500);});
+})();
 </script>
 <link rel="apple-touch-icon" sizes="180x180" href="the-turn-icon-180.png">
 <title>The Turn</title>
@@ -2798,7 +2884,7 @@ function _s2CanSelfHeal(r){if(!_pencilActive())return true;var rr=r!=null?r:STAT
 function _amGroupAdmin(g){if(_simMember)return false;return !!(g&&g.role==='admin');}
 function canEditTrip(){if(!WK)return true;if(_simMember)return false;if(_simRunner)return true;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;if(_uid&&WK._tripAdmins&&WK._tripAdmins.indexOf(_uid)>=0)return true;if(!WK._groupId)return true;return false;}
 function canManageRunners(){if(_simMember||_simRunner)return false;if(!WK)return false;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;return false;}
-const APP_VERSION='v125.69';
+const APP_VERSION='v125.70';
 // Every fetch that populates _groupCache[gid]._members names THIS. Two column sets
 // feeding one cache meant the cached row shape depended on which fetch fired last;
 // one field was absent on the ordinary home-screen path and the member sheet blanked it.
