@@ -12340,6 +12340,17 @@ function _wkWord(a,pi){
   const x=(a.places||[]).find(function(p){return p.pi===pi;});
   return x?(x.tie?'T'+x.pos:_wkOrd(x.pos))+' · '+_cupM(x.c/100):'';
 }
+// A paid player's Recap tile: the prize, then the buy-in. The two add up to the tile's total.
+function _wkBetLines(t,a,pi){
+  if(!t||t.l!=='Weekend bet'||!(WK.buyIn>0))return;
+  const x=(a.places||[]).find(function(p){return p.pi===pi;});
+  if(!x&&(a.places||a.winners.indexOf(pi)<0))return;
+  const r=t.rows[0];
+  if(x)r.l=(x.tie?'T'+x.pos:_wkOrd(x.pos))+' place';
+  else if(!(t.v>0))r.l='Won the pot';
+  r.v=Math.round((t.v+WK.buyIn)*100)/100;
+  t.rows.push({l:'Buy-in',d:'',v:-WK.buyIn});
+}
 function _wkLine(){const p=_wkPlaces(),k=p.length;return k<2?'Winner takes all':'Pays '+k+' places · '+(k<=4?p.join(' / '):p[0]+'% down to '+p[k-1]+'%');}
 // Its sheet, from Settings. The Low team pot sheet's shape: a fixed height, so nothing moves under a tap.
 function _wkEd(){return !WK.isQuickRound&&canEditTrip()&&!isReadOnly&&!(STATE.settledRounds||[]).includes('pot');}
@@ -20727,7 +20738,7 @@ function renderMoney(){
     let b='';
     if(!allDone)b+=`<div class="mn-note">Settles after all ${totalHoles()} holes. ${totalHoles()-totalHolesPlayed()} remaining.</div>`;
     else{
-      b+=`<div class="mn-note">Winner by ${potLabel.charAt(0).toLowerCase()+potLabel.slice(1)}</div>`;
+      b+=`<div class="mn-note">${_award.places?'Places':'Winner'} by ${potLabel.charAt(0).toLowerCase()+potLabel.slice(1)}${WK.buyIn>0?'. Totals are after the '+_$(WK.buyIn)+' buy-in.':''}</div>`;
       if(_awardNote)b+=`<div class="mn-note" style="font-weight:500;color:${_award.mode==='unresolved'?'#D85A30':'#1D9E75'}">${_awardNote}</div>`;
       if(_potStale)b+=`<div style="margin:6px 14px 8px;padding:8px 10px;border-radius:6px;background:rgba(216,90,48,0.12);border:0.5px solid #D85A30;font-size:11px;font-weight:500;color:#D85A30">${_potStaleNote}</div>`;
       // v125.69: paid places first, in place order, each with what the place pays; then the rest as ranked.
@@ -22183,8 +22194,8 @@ function renderSettle(){
     else if(gameOn('aces',0)){const ac=acesAward(),d=ac.made[pi];gt.push({l:'Aces',v:a.aces,rows:[{l:d.length?'Hole in one, '+d.join(', '):ac.open?'Waiting on who made the hole in one':ac.total?'Paid for a hole in one':'No hole in one',d:'',v:a.aces}]});}
     if(allDone&&!WK.isQuickRound){
       if(S.includes('pot'))set.push({l:'Weekend bet',d:'settled',v:a.pot});
-      else if(potAward().places)gt.push({l:'Weekend bet',v:a.pot,rows:[{l:_wkWord(potAward(),pi)||(a.pot<0?'Buy-in':'No change'),d:'',v:a.pot}]});
       else gt.push({l:'Weekend bet',v:a.pot,rows:[{l:a.pot>0?'Won the pot':a.pot<0?'Buy-in':'No change',d:'',v:a.pot}]});
+      if(!S.includes('pot'))_wkBetLines(gt[gt.length-1],potAward(),pi);
     }
     // v125.10: the cup's payouts, entry and aces, one tile.
     if(a.cup&&a.cup.length)gt.push({l:_gtEsc((WK.cup&&WK.cup.name)||'Team Cup'),v:a.cup.reduce((t,x)=>t+x.v,0),rows:a.cup.map(x=>({l:_gtEsc(x.l),d:x.d,v:x.v}))});
