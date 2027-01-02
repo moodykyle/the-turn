@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
+<!-- v125.72: where the app may load from and send to. A new outside address must be named here (gate csp). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src 'self' data:; connect-src https://xexfyvrpimzxdozxmpof.supabase.co; manifest-src blob:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="mobile-web-app-capable" content="yes"/>
@@ -96,6 +98,11 @@
     report('error',(e.message||text(e.error))+' @ '+(e.lineno||0)+':'+(e.colno||0),e.error&&e.error.stack);
   });
   window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;report('rejection',text(r),r&&r.stack);});
+  // v125.72: what the content security policy refused. A browser add-on's own requests are left out.
+  window.addEventListener('securitypolicyviolation',function(e){
+    if(!e||/^[a-z-]*extension\b/i.test(e.blockedURI||'')||/^[a-z-]*extension\b/i.test(e.sourceFile||''))return;
+    report('logged','blocked '+(e.effectiveDirective||e.violatedDirective)+' '+(e.blockedURI||'inline'),(e.sourceFile||'')+':'+(e.lineNumber||0)+':'+(e.columnNumber||0));
+  });
   var was=console.error;
   console.error=function(){
     var a=[].slice.call(arguments),err=null,i;
@@ -2959,7 +2966,7 @@ function _s2CanSelfHeal(r){if(!_pencilActive())return true;var rr=r!=null?r:STAT
 function _amGroupAdmin(g){if(_simMember)return false;return !!(g&&g.role==='admin');}
 function canEditTrip(){if(!WK)return true;if(_simMember)return false;if(_simRunner)return true;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;if(_uid&&WK._tripAdmins&&WK._tripAdmins.indexOf(_uid)>=0)return true;if(!WK._groupId)return true;return false;}
 function canManageRunners(){if(_simMember||_simRunner)return false;if(!WK)return false;var _grp=WK._groupId?_groupCache[WK._groupId]:null;if(_grp&&_grp.role==='admin')return true;var _uid=sbCurrentUser()?.id;if(_uid&&WK._createdBy&&_uid===WK._createdBy)return true;return false;}
-const APP_VERSION='v125.71';
+const APP_VERSION='v125.72';
 // Every fetch that populates _groupCache[gid]._members names THIS. Two column sets
 // feeding one cache meant the cached row shape depended on which fetch fired last;
 // one field was absent on the ordinary home-screen path and the member sheet blanked it.
